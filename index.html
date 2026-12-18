@@ -343,6 +343,10 @@
           <p><input id="pluginRepoUrl" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" style="width:100%;margin:8px 0"></p>
           <p><button id="pluginClassifyBtn" class="ghost" type="button">Classify</button> <span id="pluginStatus" class="hint"></span></p>
           <div id="pluginResult"></div>
+          <p class="roadmap-sub">Panel slot runtime: a converted plugin renders in a sandboxed frame, styled with harness tokens, talking by messages only. It cannot touch this page. Try the example, or paste panel HTML from a converted plugin.</p>
+          <p><button id="pluginExampleBtn" class="ghost" type="button">Load example panel</button> <button id="pluginPasteBtn" class="ghost" type="button">Load pasted panel</button></p>
+          <p><textarea id="pluginPanelCode" rows="4" placeholder="Converted panel HTML (sandboxed)" style="width:100%"></textarea></p>
+          <div id="pluginSlot"></div>
         </div>
         <div id="settingsAbout" hidden>
           <p class="roadmap-sub">Metaforge — a single file that grows into a harness: the front door of your whole home lab. Local first — nothing leaves this browser unless you choose a bigger model. No account, no subscription. MIT licensed. <a href="https://github.com/GrizzlyBiscuit/metaforge">Metaforge on GitHub</a>.</p>
@@ -1171,6 +1175,14 @@
     if (manifest && manifest.type === "metaforge-backend") { backend += 5; evidence.push("metaforge.json declares type: metaforge-backend"); }
     if (manifest && manifest.type === "metaforge-skill") { skill += 5; evidence.push("metaforge.json declares type: metaforge-skill"); }
     if (has(/(^|\/)metaforge\.json$/)) { backend += 2; evidence.push("ships a metaforge.json manifest"); }
+    var eco = null;
+    if (signals.pkg && signals.pkg.contributes && signals.pkg.engines && signals.pkg.engines.vscode) { eco = "VS Code"; backend += 3; evidence.push("VS Code contract: package.json contributes + engines.vscode — backend plugin for another harness, convert"); }
+    var mj = signals.manifestJson || null;
+    if (mj && mj.minAppVersion && mj.id) { eco = "Obsidian"; backend += 3; evidence.push("Obsidian contract: manifest.json id + minAppVersion — convert panel/hooks"); }
+    if (mj && mj.domain && mj.iot_class) { eco = "Home Assistant"; separate += 3; evidence.push("Home Assistant contract: manifest.json domain + iot_class — Python integration, separate install, call via HA API"); }
+    if (mj && mj.manifest_version && (mj.permissions || mj.content_scripts)) { eco = "browser extension"; backend += 2; evidence.push("Browser-extension contract: manifest_version + permissions — GUI surfaces convert to slots/tokens"); }
+    if (signals.readme && /Plugin Name:\s*\S/.test(signals.readme)) { eco = "WordPress"; separate += 3; evidence.push("WordPress plugin header — PHP, separate install"); }
+    if (has(/(^|\/)hacs\.json$/)) { eco = "Home Assistant (HACS)"; separate += 2; evidence.push("hacs.json — Home Assistant community store package"); }
     if (has(/(^|\/)SKILL\.md$/i)) { skill += 3; evidence.push("ships SKILL.md (agent instructions)"); }
     if (has(/(^|\/)(Dockerfile|docker-compose\.ya?ml|compose\.ya?ml)$/)) { separate += 3; evidence.push("ships Docker/compose — runs as its own service"); }
     if (has(/\.(service|timer)$/)) { separate += 2; evidence.push("ships systemd units — own daemon"); }
@@ -1187,7 +1199,8 @@
     else if (backend >= 2 && backend >= skill) { verdict = "backend-plugin"; path = "Clone into the plugins folder, review the manifest (what it can touch, phone-home visible), pin the commit, then enable. Install is not enable."; }
     else if (skill >= 2) { verdict = "skill"; path = "Copy the skill into the skills folder. Instructions only — nothing runs."; }
     else { verdict = "unclear"; path = "Not enough signal. Read the README and manifest by hand before anything joins the harness."; }
-    return { verdict: verdict, scores: { backend: backend, separate: separate, skill: skill }, evidence: evidence, installPath: path };
+    if (eco && verdict === "backend-plugin") path = eco + " plugin: run the conversion runbook (docs/PLUGIN-CONVERSION.md) — map surfaces to slots/tokens, rewrite native, review intent diff, prove in sandbox, pin provenance.";
+    return { verdict: verdict, ecosystem: eco, scores: { backend: backend, separate: separate, skill: skill }, evidence: evidence, installPath: path };
   }
   async function classifyRepo(url){
     var m = String(url || "").match(/github\.com\/([^\/\s]+)\/([^\/\s#?]+)/);
@@ -1203,7 +1216,9 @@
         return r.ok ? await r.text() : null;
       } catch (e) { return null; }
     }
-    var signals = { paths: paths, manifest: null, pkg: null, readme: null, pyprojectScripts: false };
+    var signals = { paths: paths, manifest: null, pkg: null, readme: null, pyprojectScripts: false, manifestJson: null };
+    var mjRaw = await raw("manifest.json");
+    if (mjRaw) { try { signals.manifestJson = JSON.parse(mjRaw); } catch (e) {} }
     var mf = await raw("metaforge.json");
     if (mf) { try { signals.manifest = JSON.parse(mf); } catch (e) {} }
     var pkg = await raw("package.json");
@@ -1248,6 +1263,58 @@
         if (status) status.textContent = e.message;
       }
       btn.disabled = false;
+    });
+  })();
+
+  // --- Panel slot runtime: converted plugins land here ---
+  // Sandboxed iframe (allow-scripts only, opaque origin), harness
+  // tokens injected, message bridge with a tiny declared vocabulary:
+  // plugin -> {type:"say",text} | {type:"getSummary"}
+  // harness -> {type:"summary",people,phases,built}
+  // Anything else is ignored. The plugin never touches harness DOM.
+  function loadPanelPlugin(name, html){
+    var slot = document.getElementById("pluginSlot");
+    if (!slot) return false;
+    slot.innerHTML = "";
+    var frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.title = name || "plugin panel";
+    frame.style.cssText = "width:100%;min-height:180px;border:1px solid var(--line);border-radius:12px;background:var(--panel)";
+    var tokens = "<style>:root{--bg:" + getComputedStyle(document.documentElement).getPropertyValue("--bg") +
+      ";--panel:" + getComputedStyle(document.documentElement).getPropertyValue("--panel") +
+      ";--ink:" + getComputedStyle(document.documentElement).getPropertyValue("--ink") +
+      ";--accent:" + getComputedStyle(document.documentElement).getPropertyValue("--accent") +
+      "}body{background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif;margin:12px}button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 12px}</style>";
+    frame.srcdoc = tokens + html;
+    slot.appendChild(frame);
+    logWork("Panel plugin loaded in slot: " + (name || "unnamed") + " (sandboxed).");
+    return true;
+  }
+  window.addEventListener("message", function(ev){
+    var slot = document.getElementById("pluginSlot");
+    if (!slot) return;
+    var frame = slot.querySelector("iframe");
+    if (!frame || ev.source !== frame.contentWindow) return;
+    var msg = ev.data || {};
+    if (msg.type === "say" && typeof msg.text === "string") {
+      say("[panel plugin] " + msg.text.slice(0, 500), "bot");
+    } else if (msg.type === "getSummary") {
+      frame.contentWindow.postMessage({ type: "summary", people: people.length, phases: phases.length,
+        built: phases.filter(function(p){ return p.status === "built"; }).length }, "*");
+    }
+  });
+  (function initPanelSlot(){
+    var ex = document.getElementById("pluginExampleBtn");
+    var paste = document.getElementById("pluginPasteBtn");
+    var code = document.getElementById("pluginPanelCode");
+    if (ex) ex.addEventListener("click", function(){
+      loadPanelPlugin("example", "<h3>Example panel</h3><p id='s'>Asking the harness…</p>" +
+        "<button onclick=\"parent.postMessage({type:'say',text:'hello from the slot'},'*')\">Say hello</button>" +
+        "<script>addEventListener('message',function(e){if(e.data.type==='summary')document.getElementById('s').textContent=e.data.people+' people, '+e.data.built+'/'+e.data.phases+' phases built';});" +
+        "parent.postMessage({type:'getSummary'},'*');<\/script>");
+    });
+    if (paste && code) paste.addEventListener("click", function(){
+      if (code.value.trim()) loadPanelPlugin("pasted", code.value);
     });
   })();
   // --- Level 5: keep the brief fresh. An hourly timer refreshes the
@@ -1836,6 +1903,13 @@
     { label: "Dark", value: "dark" },
     { label: "Skip", value: "skip" }
   ];
+  var BRAIN_OPTIONS = [
+    { label: "Tiny model in this file", value: "tiny" },
+    { label: "My own model server", value: "local" },
+    { label: "Free cloud model", value: "cloud" },
+    { label: "Decide later", value: "later" }
+  ];
+  var BRAIN_QUESTION = "One choice that shapes everything: what brain should I run on? Tiny model in this file — private, works offline, simple. My own model server — your hardware, your rules, needs a server you run. Free cloud model — smarter, no setup, but your words leave this machine. Decide later — start tiny, change any time in the bigger-model tile.";
   var ACCENT_OPTIONS = [
     { label: "Blue", value: "#2563eb" },
     { label: "Green", value: "#15803d" },
@@ -1961,6 +2035,20 @@
       else if (/^#[0-9a-f]{6}$/i.test(v) && ACCENTS[v.toLowerCase()]) { color = v.toLowerCase(); }
       else { await handleSetupOffScript(value, "Blue, green, purple, gold or slate? Tap one, type it, or tap Skip.", ACCENT_OPTIONS, setupAsksAccent, true); return; }
       if (color) applyAccent(color);
+      hideSetupChips();
+      setupState = "brain";
+      showSetupChips(BRAIN_QUESTION, BRAIN_OPTIONS);
+      return;
+    }
+    if (setupState === "brain") {
+      var brainMap = { "tiny": "tiny", "tiny model in this file": "tiny", "local": "local", "my own model server": "local", "cloud": "cloud", "free cloud model": "cloud", "later": "later", "decide later": "later", "skip": "later" };
+      var brain = brainMap[v];
+      if (!brain) { await handleSetupOffScript(value, BRAIN_QUESTION, BRAIN_OPTIONS, setupAsksTheme, true); return; }
+      if (brain === "local") biggerModelChoice = { kind: "local", url: "" };
+      else if (brain === "cloud") biggerModelChoice = { kind: "cloud", provider: "pollinations", model: "" };
+      else biggerModelChoice = { kind: brain };
+      remember = true; saveState();
+      logWork("Brain choice at onboarding: " + brain + ".");
       hideSetupChips();
       setupState = null;
       revealFullUI();
