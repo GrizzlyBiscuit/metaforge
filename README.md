@@ -6,7 +6,7 @@ This file starts a chat, learns about you, builds a profile for each person you 
 
 ## Use it
 
-Open `index.html` in a browser. That is the whole install.
+Open `metaforge.html` in a browser. That is the whole install.
 
 1. The file chats with you: how many people it should know about, their names, what each person would like help with.
 2. It builds a profile for each person.
@@ -52,14 +52,14 @@ Higher-level engineering through AI prompting. You do not have to know how to co
 
 ## Status
 
-Beginning. The file is the seed and it works: the chat, the profiles, the roadmap, the command-center build-out, open chat with the small model, remembering across sessions, and the five files it writes about itself are in `index.html`. The scheduled briefs, the tools, and the higher levels are next. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is built and what is next.
+Beginning. The file is the seed and it works: the chat, the profiles, the roadmap, the command-center build-out, open chat with the small model, remembering across sessions, and the five files it writes about itself are in `metaforge.html`. The scheduled briefs, the tools, and the higher levels are next. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is built and what is next.
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
 
 ## Repo layout
-- `index.html` — the seed. Download, open, touch down to a folder.
+- `metaforge.html` — the seed. Download, open, touch down to a folder.
 - `cli/metaforge.mjs` — touchdown / smoke / classify / memory / serve (same-origin /v1 proxy for local models).
 - `docs/ARCHITECTURE.md`, `docs/METHOD.md`, `docs/PLUGIN-CONVERSION.md`
 - Settings inside the seed: Local models catalog, Plugins classifier/converter, Gitea check, Memory, Health, What next starter pack.
