@@ -416,14 +416,21 @@
 <p class="roadmap-sub">You have your own harness. What next? Common paths, pick any order:</p>
 <ul>
 <li><strong>Docker migration</strong> — wrap model server + Gitea + serve in compose; same plain files mounted, migrate back anytime.</li>
-<li><strong>Gitea home</strong> — version plugins/state in your own git (Phase 4).</li>
+<li><strong>Use your Gitea home</strong> — already up since Phase 4; version plugins/state there, invite collaborators.</li>
 <li><strong>Daily brief</strong> — morning summary from your files.</li>
 <li><strong>Plugins</strong> — classify, convert, sandbox-prove community tools.</li>
 <li><strong>Second device</strong> — same folder via sync/tailnet, phone as remote.</li>
 <li><strong>Backup</strong> — copy touch-down folder; that's the whole backup.</li>
 <li><strong>Bigger brain</strong> — local model catalog in Settings &gt; Local models.</li>
 <li><strong>Share a skill</strong> — publish instructions, not data.</li>
-</ul></div>
+</ul>
+<p><strong>Fun starter pack</strong></p>
+<p><button id="funGameNight" class="ghost" type="button">Game night picker</button>
+<button id="funMemory" class="ghost" type="button">Memory time machine</button>
+<button id="funBrief" class="ghost" type="button">Brief as newspaper</button>
+<button id="funArena" class="ghost" type="button">Model arena prompt</button></p>
+<div id="funOut"></div>
+</div>
         <div id="settingsAbout" hidden>
           <p class="roadmap-sub">Metaforge — a single file that grows into a harness: the front door of your whole home lab. Local first — nothing leaves this browser unless you choose a bigger model. No account, no subscription. MIT licensed. <a href="https://github.com/GrizzlyBiscuit/metaforge">Metaforge on GitHub</a>.</p>
         </div>
@@ -4809,6 +4816,13 @@
   });
 
   window.metaforge={version:1,smoke:function(){var b=document.getElementById('smokeBtn');if(b)b.click();return (document.getElementById('smokeStatus')||{}).textContent;},folderStatus:function(){return (document.getElementById('folderStatus')||{}).textContent;}};
+
+  var funOut=document.getElementById("funOut");
+  function funSay(t){ if(funOut) funOut.innerHTML="<p>"+t+"</p>"; }
+  var fg=document.getElementById("funGameNight"); if(fg)fg.addEventListener("click",function(){var g=["co-op boss run","card game tournament","retro randomizer","board game + snacks","speedrun race"];funSay("Tonight: <strong>"+g[Math.floor(Math.random()*g.length)]+"</strong>. Loser does dishes.");});
+  var fm=document.getElementById("funMemory"); if(fm)fm.addEventListener("click",function(){funSay("Ask in chat: <em>What did past-me care about most, cited from my files?</em> Memory recall answers with sources.");});
+  var fb=document.getElementById("funBrief"); if(fb)fb.addEventListener("click",function(){funSay("<strong>THE DAILY HARNESS</strong> — your brief, newspaper style. Ask for a morning brief and it joins the roadmap.");});
+  var fa=document.getElementById("funArena"); if(fa)fa.addEventListener("click",function(){funSay("Arena: same prompt to tiny model, free cloud, and your local server. Pick winner, log it in worklog.");});
 </script>
 </body>
 </html>
