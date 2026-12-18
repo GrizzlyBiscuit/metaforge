@@ -311,6 +311,7 @@
         <div class="settings-subtabs" role="tablist" aria-label="Settings sections">
           <button class="settingsSubTab active" data-subtab="keys" type="button">API Keys</button>
           <button class="settingsSubTab" data-subtab="folder" type="button">Your folder</button>
+          <button class="settingsSubTab" data-subtab="plugins" type="button">Plugins</button>
           <button class="settingsSubTab" data-subtab="about" type="button">About</button>
         </div>
         <div id="settingsKeys">
@@ -336,6 +337,12 @@
           <p><button id="folderConnectBtn" class="ghost" type="button">Connect a folder</button> <button id="folderReloadBtn" class="ghost" type="button" hidden>Reload from folder</button> <span id="folderStatus" class="hint">No folder connected.</span></p>
           <p class="roadmap-sub">No Chromium? Manual touch-down: export everything as one zip, unzip it where you want your Metaforge to live; import a folder to pick a Metaforge back up.</p>
           <p><button id="zipExportBtn" class="ghost" type="button">Export as zip</button> <button id="folderImportBtn" class="ghost" type="button">Import a folder</button><input id="folderImportInput" type="file" webkitdirectory hidden></p>
+        </div>
+        <div id="settingsPlugins" hidden>
+          <p class="roadmap-sub">Before anything joins your Metaforge, it gets classified. A <strong>backend plugin</strong> runs inside the harness. A <strong>separate install</strong> is its own program or service — Metaforge does not absorb it; a skill calls it by CLI, API, or MCP. A <strong>skill</strong> is just instructions. Paste a GitHub repo and see which one it is, with the evidence.</p>
+          <p><input id="pluginRepoUrl" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" style="width:100%;margin:8px 0"></p>
+          <p><button id="pluginClassifyBtn" class="ghost" type="button">Classify</button> <span id="pluginStatus" class="hint"></span></p>
+          <div id="pluginResult"></div>
         </div>
         <div id="settingsAbout" hidden>
           <p class="roadmap-sub">Metaforge — a single file that grows into a harness: the front door of your whole home lab. Local first — nothing leaves this browser unless you choose a bigger model. No account, no subscription. MIT licensed. <a href="https://github.com/GrizzlyBiscuit/metaforge">Metaforge on GitHub</a>.</p>
@@ -1149,6 +1156,100 @@
       });
     }
   })();
+
+  // --- Plugin classifier: backend plugin vs separate install vs skill ---
+  // The gate before any runtime decision (Matt, Dec 18): discern what
+  // could be a literal backend plugin FOR the harness from a separate
+  // install that needs a skill to call it via CLI/API/MCP. Evidence
+  // first: every verdict lists the signals that produced it. Nothing
+  // is installed, cloned, or enabled here — classification only.
+  function classifyPlugin(signals){
+    var paths = signals.paths || [];
+    var has = function(re){ return paths.some(function(p){ return re.test(p); }); };
+    var evidence = [], backend = 0, separate = 0, skill = 0;
+    var manifest = signals.manifest || null;
+    if (manifest && manifest.type === "metaforge-backend") { backend += 5; evidence.push("metaforge.json declares type: metaforge-backend"); }
+    if (manifest && manifest.type === "metaforge-skill") { skill += 5; evidence.push("metaforge.json declares type: metaforge-skill"); }
+    if (has(/(^|\/)metaforge\.json$/)) { backend += 2; evidence.push("ships a metaforge.json manifest"); }
+    if (has(/(^|\/)SKILL\.md$/i)) { skill += 3; evidence.push("ships SKILL.md (agent instructions)"); }
+    if (has(/(^|\/)(Dockerfile|docker-compose\.ya?ml|compose\.ya?ml)$/)) { separate += 3; evidence.push("ships Docker/compose — runs as its own service"); }
+    if (has(/\.(service|timer)$/)) { separate += 2; evidence.push("ships systemd units — own daemon"); }
+    if (signals.pkg && signals.pkg.bin) { separate += 3; evidence.push("package.json declares a CLI bin — separate program, call it"); }
+    if (signals.pkg && signals.pkg.main && !signals.pkg.bin) { backend += 1; evidence.push("package.json main entry, no bin — library-shaped"); }
+    if (has(/(^|\/)(pyproject\.toml|setup\.py)$/) && signals.pyprojectScripts) { separate += 3; evidence.push("pyproject declares console scripts — CLI install"); }
+    if (has(/(^|\/)mcp.*\.json$/i) || (signals.readme && /\bMCP server\b/i.test(signals.readme))) { separate += 3; evidence.push("MCP server — separate process, harness calls it over MCP"); }
+    if (signals.readme && /\b(localhost|127\.0\.0\.1):\d{2,5}\b/.test(signals.readme)) { separate += 2; evidence.push("README documents its own listening port — a service"); }
+    if (signals.readme && /\b(npm install -g|pip install|brew install|cargo install|apt install)\b/.test(signals.readme)) { separate += 2; evidence.push("README install is a global package install"); }
+    if (has(/\.(exe|msi|dmg|AppImage|deb|rpm)$/)) { separate += 3; evidence.push("ships desktop installers/binaries"); }
+    if (paths.length && paths.every(function(p){ return /\.(md|txt|json|ya?ml)$/i.test(p); })) { skill += 2; evidence.push("only docs/config files — nothing to run"); }
+    var verdict, path;
+    if (separate >= 3 && separate >= backend) { verdict = "separate-install"; path = "Install it as its own program/service. Metaforge gets a skill that calls it via CLI, API, or MCP — the harness never absorbs it."; }
+    else if (backend >= 2 && backend >= skill) { verdict = "backend-plugin"; path = "Clone into the plugins folder, review the manifest (what it can touch, phone-home visible), pin the commit, then enable. Install is not enable."; }
+    else if (skill >= 2) { verdict = "skill"; path = "Copy the skill into the skills folder. Instructions only — nothing runs."; }
+    else { verdict = "unclear"; path = "Not enough signal. Read the README and manifest by hand before anything joins the harness."; }
+    return { verdict: verdict, scores: { backend: backend, separate: separate, skill: skill }, evidence: evidence, installPath: path };
+  }
+  async function classifyRepo(url){
+    var m = String(url || "").match(/github\.com\/([^\/\s]+)\/([^\/\s#?]+)/);
+    if (!m) throw new Error("Paste a github.com/owner/repo URL.");
+    var owner = m[1], repo = m[2].replace(/\.git$/, "");
+    var treeRes = await fetchWithTimeout("https://api.github.com/repos/" + owner + "/" + repo + "/git/trees/HEAD?recursive=1", {}, 15000);
+    if (!treeRes.ok) throw new Error("GitHub said " + treeRes.status + " for " + owner + "/" + repo + ".");
+    var tree = await treeRes.json();
+    var paths = (tree.tree || []).filter(function(t){ return t.type === "blob"; }).map(function(t){ return t.path; });
+    async function raw(path){
+      try {
+        var r = await fetchWithTimeout("https://raw.githubusercontent.com/" + owner + "/" + repo + "/HEAD/" + path, {}, 10000);
+        return r.ok ? await r.text() : null;
+      } catch (e) { return null; }
+    }
+    var signals = { paths: paths, manifest: null, pkg: null, readme: null, pyprojectScripts: false };
+    var mf = await raw("metaforge.json");
+    if (mf) { try { signals.manifest = JSON.parse(mf); } catch (e) {} }
+    var pkg = await raw("package.json");
+    if (pkg) { try { signals.pkg = JSON.parse(pkg); } catch (e) {} }
+    var readmePath = paths.filter(function(p){ return /^readme\.md$/i.test(p); })[0];
+    if (readmePath) signals.readme = await raw(readmePath);
+    if (paths.indexOf("pyproject.toml") >= 0) {
+      var py = await raw("pyproject.toml");
+      signals.pyprojectScripts = !!(py && /\[project\.scripts\]|\[tool\.poetry\.scripts\]/.test(py));
+    }
+    var result = classifyPlugin(signals);
+    result.repo = owner + "/" + repo;
+    result.fileCount = paths.length;
+    return result;
+  }
+  (function initClassifier(){
+    var btn = document.getElementById("pluginClassifyBtn");
+    var input = document.getElementById("pluginRepoUrl");
+    var status = document.getElementById("pluginStatus");
+    var out = document.getElementById("pluginResult");
+    if (!btn || !input || !out) return;
+    btn.addEventListener("click", async function(){
+      btn.disabled = true;
+      if (status) status.textContent = "Reading the repo…";
+      try {
+        var r = await classifyRepo(input.value.trim());
+        var label = { "backend-plugin": "Backend plugin — runs inside the harness", "separate-install": "Separate install — skill calls it via CLI/API/MCP", "skill": "Skill — instructions only", "unclear": "Unclear — read it by hand first" }[r.verdict];
+        out.innerHTML = "";
+        var h = document.createElement("p");
+        h.innerHTML = "<strong></strong>";
+        h.querySelector("strong").textContent = r.repo + ": " + label;
+        out.appendChild(h);
+        var ul = document.createElement("ul");
+        (r.evidence.length ? r.evidence : ["no classifying signals found"]).forEach(function(e){
+          var li = document.createElement("li"); li.textContent = e; ul.appendChild(li);
+        });
+        out.appendChild(ul);
+        var p = document.createElement("p"); p.textContent = r.installPath; out.appendChild(p);
+        if (status) status.textContent = r.fileCount + " files read. Nothing installed.";
+        logWork("Plugin classifier: " + r.repo + " -> " + r.verdict + ".");
+      } catch (e) {
+        if (status) status.textContent = e.message;
+      }
+      btn.disabled = false;
+    });
+  })();
   // --- Level 5: keep the brief fresh. An hourly timer refreshes the
   // brief while this tab is open. True away-work belongs to the harness.
   function startAwayTimer(){
@@ -1513,6 +1614,8 @@
     if (keys) keys.hidden = name !== "keys";
     if (about) about.hidden = name !== "about";
     if (folder) folder.hidden = name !== "folder";
+    var plugins = document.getElementById("settingsPlugins");
+    if (plugins) plugins.hidden = name !== "plugins";
   }
 
   // The Settings tab is created live at the L4 step — the file builds
