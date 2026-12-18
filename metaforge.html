@@ -1524,17 +1524,46 @@
       .sort(function(a, b){ return b.score - a.score; })
       .slice(0, limit || 5);
   }
+  var __mfDocVecCache = {};
+  async function recallBest(query, limit){
+    // Meaning search only when the embedder is really loaded AND runs;
+    // otherwise keyword TF-IDF. Mode is returned so labels stay honest.
+    if (window.__mfEmbedder) {
+      try {
+        var docs = memoryCorpus();
+        if (!docs.length) return { hits: [], mode: "meaning" };
+        var qOut = await window.__mfEmbedder(query, { pooling: "mean", normalize: true });
+        var qv = Array.from(qOut.data);
+        var scored = [];
+        for (var i = 0; i < docs.length; i++) {
+          var key = docs[i].source + "|" + docs[i].ref + "|" + docs[i].text;
+          if (!__mfDocVecCache[key]) {
+            var dOut = await window.__mfEmbedder(docs[i].text, { pooling: "mean", normalize: true });
+            __mfDocVecCache[key] = Array.from(dOut.data);
+          }
+          var dv = __mfDocVecCache[key], dot = 0;
+          for (var j = 0; j < qv.length; j++) dot += qv[j] * (dv[j] || 0);
+          scored.push({ doc: docs[i], score: dot });
+        }
+        return { hits: scored.filter(function(r){ return r.score > 0.25; })
+          .sort(function(a,b){ return b.score - a.score; }).slice(0, limit || 5),
+          mode: "meaning" };
+      } catch(e) { /* fall through to keyword */ }
+    }
+    return { hits: recallMemories(query, limit), mode: "keyword" };
+  }
   (function initMemory(){
     var btn = document.getElementById("memorySearchBtn");
     var input = document.getElementById("memoryQuery");
     var out = document.getElementById("memoryResults");
     var status = document.getElementById("memoryStatus");
     if (!btn || !input || !out) return;
-    btn.addEventListener("click", function(){
-      var hits = recallMemories(input.value, 5);
+    btn.addEventListener("click", async function(){
+      var found = await recallBest(input.value, 5);
+      var hits = found.hits;
       out.innerHTML = "";
       if (!hits.length) { if (status) status.textContent = "No cited memory matches that. Nothing invented."; return; }
-      if (status) status.textContent = hits.length + " cited passage(s).";
+      if (status) status.textContent = hits.length + " cited passage(s) via " + found.mode + " search.";
       hits.forEach(function(h){
         var p = document.createElement("p");
         p.textContent = h.doc.text + "  [" + h.doc.source + " · " + h.doc.ref + "]";
@@ -2752,9 +2781,8 @@
   async function chatWithModel(text){
     var cited = "";
     try {
-      var hits = recallMemories(text, 3);
-      if (window.__mfEmbedder && hits.length) cited = "Cited memory (meaning search loaded): " + hits.map(function(h){return h.doc.text+" ["+h.doc.source+" · "+h.doc.ref+"]";}).join(" | ");
-      else if (hits.length) cited = "Cited memory: " + hits.map(function(h){return h.doc.text+" ["+h.doc.source+" · "+h.doc.ref+"]";}).join(" | ");
+      var found = await recallBest(text, 3);
+      if (found.hits.length) cited = "Cited memory (" + found.mode + " search): " + found.hits.map(function(h){return h.doc.text+" ["+h.doc.source+" · "+h.doc.ref+"]";}).join(" | ");
     } catch(e) {}
     var messages = [{ role: "system", content: systemPrompt() + (cited ? " Use only this cited memory for personal facts, cite sources: " + cited : "") }]
       .concat(chatHistory.slice(-10))
@@ -4740,16 +4768,6 @@
       setTimeout(function(){ var r=document.getElementById("pluginResult"); if(r) lastClassification = r.textContent; }, 2500);
     }
   });
-  var convertBtn = document.getElementById("pluginConvertBtn");
-  if (convertBtn) convertBtn.addEventListener("click", function(){
-    var status = document.getElementById("pluginConvertStatus");
-    var url = (document.getElementById("pluginRepoUrl")||{}).value || "plugin";
-    var name = url.replace(/\/+$/,"").split("/").pop() || "plugin";
-    var manifest = {name:name, type:"panel", entry:"panel.html", source:url, permissions:[], network:"none", converted:new Date().toISOString(), review:"intent-diff required before enable"};
-    var panel = "<!doctype html><html><body style='font-family:system-ui;padding:12px'><h3>"+name+"</h3><p>Converted panel draft from "+url+".</p><p>Classification: "+(lastClassification||"run Classify first").slice(0,300)+"</p><button onclick=\"parent.postMessage({say:'"+name+" panel says hi'},'*')\">Say hi to harness</button></body></html>";
-    var code = document.getElementById("pluginPanelCode"); if (code) code.value = panel;
-    if (status) status.textContent = "Draft panel + manifest generated for " + name + " (manifest: " + JSON.stringify(manifest) + "). Review, then Load pasted panel.";
-  });
   var embedBtn = document.getElementById("memoryEmbedBtn");
   if (embedBtn) embedBtn.addEventListener("click", async function(){
     var status = document.getElementById("memoryEmbedStatus");
@@ -4796,7 +4814,8 @@
     try { var r = await fetch("https://api.github.com/repos/"+owner+"/"+repo+"/readme", {headers:{Accept:"application/vnd.github.raw"}}); if(r.ok) readme = (await r.text()).slice(0,12000); } catch(e){}
     var tree = [];
     try { var t = await (await fetch("https://api.github.com/repos/"+owner+"/"+repo+"/git/trees/"+(meta.default_branch||"main")+"?recursive=1")).json(); tree=(t.tree||[]).map(function(x){return x.path;}); } catch(e){}
-    return {owner:owner, repo:repo, description:meta.description||"", license:(meta.license||{}).spdx_id||"unknown", sha:meta.pushed_at||"", readme:readme, tree:tree};
+    var sha=""; try{ var c=await (await fetch("https://api.github.com/repos/"+owner+"/"+repo+"/commits/"+(meta.default_branch||"main"))).json(); sha=c.sha||""; }catch(e){}
+    return {owner:owner, repo:repo, description:meta.description||"", license:(meta.license||{}).spdx_id||"unknown", sha:sha||meta.pushed_at||"", readme:readme, tree:tree};
   }
   function mfIntent(src){
     var text=(src.description+" "+src.readme).toLowerCase();
@@ -4818,12 +4837,12 @@
     if(!url){status.textContent="Paste a repo URL and Classify first.";return;}
     status.textContent="Reading source…";
     try{
-      var src=await mfFetchRepo(url), intent=mfIntent(src); try{ var brainIntent=await modelReply([{role:'system',content:'Extract plugin intent as JSON {surfaces:[],permissions:[],summary:""}. Surfaces from panel,skill,theme-tokens,separate-install.'},{role:'user',content:(src.description||'')+'\n'+(src.readme||'').slice(0,4000)}],300,0.2); if(brainIntent){ var parsed=JSON.parse(brainIntent.replace(/```json|```/g,'')); if(parsed.surfaces&&parsed.surfaces.length)intent.surfaces=parsed.surfaces; if(parsed.permissions)intent.permissions=parsed.permissions; intent.summary=parsed.summary||''; } }catch(e){}
-      var manifest={name:src.repo,type:"panel",entry:"panel.html",source:url,license:src.license,sourceRef:src.sha,surfaces:intent.surfaces,permissions:intent.permissions,network:intent.permissions.join(" ").includes("network")?"review":"none",converted:new Date().toISOString(),review:"intent-diff required before enable"};
+      var src=await mfFetchRepo(url), intent=mfIntent(src); try{ var brainIntent=await modelReply([{role:'system',content:'Extract plugin intent as JSON {surfaces:[],permissions:[],summary:""}. Surfaces from panel,skill,theme-tokens,separate-install.'},{role:'user',content:(src.description||'')+'\n'+(src.readme||'').slice(0,4000)}],300,0.2); if(brainIntent){ var parsed=JSON.parse(brainIntent.replace(/```json|```/g,'')); var allowed={panel:1,skill:1,"theme-tokens":1,"separate-install":1,"cli-skill":1,"api-skill":1}; var clean=(parsed.surfaces||[]).filter(function(x){return allowed[x];}); if(clean.length)intent.surfaces=clean; if(parsed.permissions)intent.permissions=parsed.permissions; intent.summary=parsed.summary||''; } }catch(e){}
+      var manifest={name:src.repo,type:"panel",entry:"panel.html",source:url,license:src.license,sourceRef:src.sha,surfaces:intent.surfaces,permissions:intent.permissions,network:intent.permissions.join(" ").includes("network")?"review":"none",summary:intent.summary||"",converted:new Date().toISOString(),review:"intent-diff required before enable"};
       var sections=intent.headings.map(function(h){return "<section><h4>"+h.replace(/^#+\s*/,"")+"</h4></section>";}).join("");
       var panel="<!doctype html><html><body style='font-family:system-ui;padding:12px'><h3>"+src.repo+"</h3><p>"+(src.description||"Converted panel")+"</p>"+sections+"<p>Surfaces: "+intent.surfaces.join(", ")+"</p><button onclick=\"parent.postMessage({say:'"+src.repo+" panel ready'},'*')\">Say hi to harness</button></body></html>";
       var code=document.getElementById("pluginPanelCode"); if(code)code.value=panel;
-      out.innerHTML="<p><strong>Intent-diff (review before enable)</strong></p><p>Original: "+src.owner+"/"+src.repo+" — "+(src.description||"no description")+" · license "+src.license+" · "+src.tree.length+" files</p><p>Converted: sandboxed panel, surfaces "+intent.surfaces.join(", ")+", permissions "+(intent.permissions.join(", ")||"none detected")+"</p><p>Unmapped/needs review: anything requiring native code, background service, or credentials stays separate-install + skill.</p><p>Manifest: <code>"+JSON.stringify(manifest)+"</code></p><p><button id='mfProveBtn' class='ghost' type='button'>Sandbox-prove converted panel</button> <span id='mfProveStatus' class='hint'></span></p>";
+      out.innerHTML="<p><strong>Intent-diff (review before enable)</strong></p><p>Original: "+src.owner+"/"+src.repo+" — "+(src.description||"no description")+" · license "+src.license+" · "+src.tree.length+" files</p><p>Brain summary: "+(intent.summary||"none (heuristic only)")+"</p><p>Converted: sandboxed panel, surfaces "+intent.surfaces.join(", ")+", permissions "+(intent.permissions.join(", ")||"none detected")+"</p><p>Unmapped/needs review: anything requiring native code, background service, or credentials stays separate-install + skill.</p><p>Manifest: <code>"+JSON.stringify(manifest)+"</code></p><p><button id='mfProveBtn' class='ghost' type='button'>Sandbox-prove converted panel</button> <span id='mfProveStatus' class='hint'></span></p>";
       status.textContent="Conversion draft ready for intent-diff review. Nothing enabled.";
       var prove=document.getElementById("mfProveBtn");
       if(prove)prove.addEventListener("click",function(){

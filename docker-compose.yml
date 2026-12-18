@@ -1,15 +1,23 @@
+# Metaforge home stack (optional wrapper — seed HTML works standalone)
+# docker compose up -d   →  Gitea :3000 · Ollama :11434 · Metaforge :8765
 services:
   gitea:
     image: gitea/gitea:latest
+    restart: unless-stopped
     ports: ["3000:3000"]
-    volumes: ["./gitea-data:/data"]
+    volumes: ["gitea-data:/data"]
   ollama:
     image: ollama/ollama:latest
+    restart: unless-stopped
     ports: ["11434:11434"]
-    volumes: ["./ollama-data:/root/.ollama"]
+    volumes: ["ollama-data:/root/.ollama"]
   metaforge-serve:
     image: node:22-alpine
+    restart: unless-stopped
     working_dir: /app
-    volumes: ["./:/app"]
+    volumes: ["./:/app:ro"]
     command: node cli/metaforge.mjs serve /app 8765
     ports: ["8765:8765"]
+volumes:
+  gitea-data:
+  ollama-data:
