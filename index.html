@@ -315,6 +315,7 @@
           <button class="settingsSubTab" data-subtab="health" type="button">Health</button>
           <button class="settingsSubTab" data-subtab="models" type="button">Local models</button>
           <button class="settingsSubTab" data-subtab="gitea" type="button">Gitea</button>
+          <button class="settingsSubTab" data-subtab="next" type="button">What next</button>
           <button class="settingsSubTab" data-subtab="about" type="button">About</button>
         </div>
         <div id="settingsKeys">
@@ -411,6 +412,18 @@
           <p><button id="giteaCheckBtn" class="ghost" type="button">Check instance</button> <span id="giteaStatus" class="hint"></span></p>
           <div id="giteaRepos"></div>
         </div>
+        <div id="settingsNext" hidden>
+<p class="roadmap-sub">You have your own harness. What next? Common paths, pick any order:</p>
+<ul>
+<li><strong>Docker migration</strong> — wrap model server + Gitea + serve in compose; same plain files mounted, migrate back anytime.</li>
+<li><strong>Gitea home</strong> — version plugins/state in your own git (Phase 4).</li>
+<li><strong>Daily brief</strong> — morning summary from your files.</li>
+<li><strong>Plugins</strong> — classify, convert, sandbox-prove community tools.</li>
+<li><strong>Second device</strong> — same folder via sync/tailnet, phone as remote.</li>
+<li><strong>Backup</strong> — copy touch-down folder; that's the whole backup.</li>
+<li><strong>Bigger brain</strong> — local model catalog in Settings &gt; Local models.</li>
+<li><strong>Share a skill</strong> — publish instructions, not data.</li>
+</ul></div>
         <div id="settingsAbout" hidden>
           <p class="roadmap-sub">Metaforge — a single file that grows into a harness: the front door of your whole home lab. Local first — nothing leaves this browser unless you choose a bigger model. No account, no subscription. MIT licensed. <a href="https://github.com/GrizzlyBiscuit/metaforge">Metaforge on GitHub</a>.</p>
         </div>
@@ -1998,6 +2011,8 @@
     if (keys) keys.hidden = name !== "keys";
     if (about) about.hidden = name !== "about";
     if (folder) folder.hidden = name !== "folder";
+    var nextEl = document.getElementById("settingsNext");
+    if (nextEl) nextEl.hidden = name !== "next";
     var models = document.getElementById("settingsModels");
     if (models) models.hidden = name !== "models";
     var plugins = document.getElementById("settingsPlugins");
