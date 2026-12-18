@@ -4,7 +4,7 @@ The product is a file that builds itself. This document describes how it works n
 
 ## The file
 
-`index.html` is the whole product at level 1. A single file, no build step, no server, no install. Open it in a browser.
+`metaforge.html` is the whole product at level 1. A single file, no build step, no server, no install. Open it in a browser.
 
 It has four parts:
 
