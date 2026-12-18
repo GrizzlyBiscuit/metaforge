@@ -215,19 +215,9 @@
 </style>
 </head>
 <body>
-<header class="g3k-tool-head">
-  <a class="g3k-home" href="/" aria-label="GITR3KT — home"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 11.3 12 4l8.5 7.3"/><path d="M6 9.8V20h12V9.8"/><path d="M10 20v-5.2h4V20"/></svg>HOME</a>
-  <a class="g3k-brand" href="/">GITR<span class="g">3</span>KT</a>
-  <nav aria-label="Site">
-    <a href="/tools/" aria-current="page">Tools</a>
-    <a href="/briefs/">Briefs</a>
-    <a href="/reports/">Reports</a>
-    <a href="/roadmaps/">Roadmaps</a>
-    <a href="/lab/">Lab</a>
-    <a href="/goodies/">Goodies</a>
-  </nav>
-</header>
 <div class="wrap">
+  <p id="downloadBar" style="margin:12px 0"><a href="/files/metaforge.html" download="metaforge.html" style="display:inline-block;background:var(--accent);color:var(--on-accent,#fff);padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:700">Download Metaforge (single HTML file)</a> <span class="hint">Open the downloaded file — it works on its own, and touch-down connects it to a folder.</span></p>
+  <script>if(location.protocol==="file:"){var db=document.getElementById("downloadBar");if(db)db.style.display="none";}</script>
   <div class="scroll" id="scrollArea">
     <div class="theme-bar">
       <button id="themeToggle" class="ghost" type="button">Dark mode</button>
@@ -240,8 +230,8 @@
         <button class="swatch" type="button" data-accent="#475569" style="background:#475569" aria-label="Slate"></button>
       </span>
     </div>
-    <h1><span class="ember" aria-hidden="true"></span>Build your own <span class="j">Metaforge</span> at home, for free</h1>
-    <p class="sub">Everybody wants a Jarvis. You do not have to be a billionaire in a comic book to build one. This file starts a chat, learns about you, builds a roadmap from what you tell it, and grows into a harness — the front door of your whole home lab.</p>
+    <h1><span class="ember" aria-hidden="true"></span><span class="j">Metaforge</span></h1>
+    <p class="sub">Your harness. Local first — nothing leaves this machine unless you choose a bigger model.</p>
 
     <div class="chat-layout">
     <div class="card">
@@ -258,7 +248,7 @@
           <button id="send">Send</button>
         </div>
       </div>
-      <p class="foot"><span class="foot-links">A tiny file that builds itself. No account, no subscription. Local first — your data stays on this machine unless you choose a bigger model. <a href="https://gitr3kt.com/reports/metaforge/">Read the report</a> · <a href="https://gitr3kt.com/metaforging/">Read the essay</a> · <span id="downloadFileWrap"><a href="/files/metaforge?embed=1" download="metaforge.html">Download this file</a> — open it and it works.</span> <a href="https://github.com/GrizzlyBiscuit/metaforge">metaforge</a> · MIT licensed.</span> <button id="resetAll" class="ghost" type="button">Start over</button></p>
+      <p class="foot"><span class="foot-links">A tiny file that builds itself. No account, no subscription. Local first — your data stays on this machine unless you choose a bigger model. <span id="downloadFileWrap"><a href="/files/metaforge?embed=1" download="metaforge.html">Download this file</a> — open it and it works.</span> <a href="https://github.com/GrizzlyBiscuit/metaforge">metaforge</a> · MIT licensed.</span> <button id="resetAll" class="ghost" type="button">Start over</button></p>
     </div>
 
     <div id="centerPreview">
