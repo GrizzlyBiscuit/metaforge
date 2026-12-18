@@ -4756,6 +4756,8 @@
       });
     }catch(err){status.textContent="Conversion failed: "+err.message;}
   });
+
+  window.metaforge={version:1,smoke:function(){var b=document.getElementById('smokeBtn');if(b)b.click();return (document.getElementById('smokeStatus')||{}).textContent;},folderStatus:function(){return (document.getElementById('folderStatus')||{}).textContent;}};
 </script>
 </body>
 </html>
