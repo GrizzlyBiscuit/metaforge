@@ -313,6 +313,7 @@
           <button class="settingsSubTab" data-subtab="plugins" type="button">Plugins</button>
           <button class="settingsSubTab" data-subtab="memory" type="button">Memory</button>
           <button class="settingsSubTab" data-subtab="health" type="button">Health</button>
+          <button class="settingsSubTab" data-subtab="gitea" type="button">Gitea</button>
           <button class="settingsSubTab" data-subtab="about" type="button">About</button>
         </div>
         <div id="settingsKeys">
@@ -347,8 +348,9 @@
           <p><textarea id="pluginPasteList" rows="3" placeholder="…or paste a file listing, one path per line" style="width:100%"></textarea></p>
           <p><button id="pluginPasteBtn" class="ghost" type="button">Classify pasted listing</button></p>
           <div id="pluginResult"></div>
+          <p><button id="pluginConvertBtn" class="ghost" type="button">Convert classified repo to panel</button> <span id="pluginConvertStatus" class="hint">Generates a native sandboxed panel + manifest from the last classification. Review before enabling — conversion is a draft, intent-diff is yours.</span></p>
           <p class="roadmap-sub">Panel slot runtime: a converted plugin renders in a sandboxed frame, styled with harness tokens, talking by messages only. It cannot touch this page. Try the example, or paste panel HTML from a converted plugin.</p>
-          <p><button id="pluginExampleBtn" class="ghost" type="button">Load example panel</button> <button id="pluginPasteBtn" class="ghost" type="button">Load pasted panel</button></p>
+          <p><button id="pluginExampleBtn" class="ghost" type="button">Load example panel</button> <button id="pluginPanelLoadBtn" class="ghost" type="button">Load pasted panel</button></p>
           <p><textarea id="pluginPanelCode" rows="4" placeholder="Converted panel HTML (sandboxed)" style="width:100%"></textarea></p>
           <p><button id="pluginFolderBtn" class="ghost" type="button">Load plugins from touch-down folder</button> <span id="pluginFolderStatus" class="hint">plugins/&lt;name&gt;/metaforge.json + panel.html</span></p>
           <div id="pluginRegistry"></div>
@@ -358,6 +360,7 @@
           <p class="roadmap-sub">Vector memory over your own files — rules, worklog, people, roadmap. Search returns cited passages: every answer names the file it came from. Local only, nothing uploaded.</p>
           <p><input id="memoryQuery" type="text" placeholder="What do you want to recall?" autocomplete="off" style="width:100%;margin:8px 0"></p>
           <p><button id="memorySearchBtn" class="ghost" type="button">Recall</button> <span id="memoryStatus" class="hint"></span></p>
+          <p><button id="memoryEmbedBtn" class="ghost" type="button">Upgrade to meaning search (embeddings)</button> <span id="memoryEmbedStatus" class="hint">Downloads a small embedding model once (cached by browser); recall then matches meaning, not just words. Keyword search stays as fallback.</span></p>
           <div id="memoryResults"></div>
         </div>
         <div id="settingsHealth" hidden>
@@ -366,6 +369,13 @@
           <div id="smokeResults"></div>
           <p><button id="improveBtn" class="ghost" type="button">Propose improvements</button></p>
           <div id="improveResults"></div>
+        </div>
+        <div id="settingsGitea" hidden>
+          <p class="roadmap-sub">Phase 4 home: your own Gitea instance is where plugins and state get versioned — required, not optional, so nothing lives only in a browser. Point Metaforge at it; it checks the instance and lists your repos. Token stays in this browser, never in state or files.</p>
+          <p><input id="giteaUrl" type="text" placeholder="http://localhost:3000" autocomplete="off" style="width:100%;margin:8px 0"></p>
+          <p><input id="giteaToken" type="password" placeholder="Gitea access token (optional for public check)" autocomplete="off" style="width:100%;margin:8px 0"></p>
+          <p><button id="giteaCheckBtn" class="ghost" type="button">Check instance</button> <span id="giteaStatus" class="hint"></span></p>
+          <div id="giteaRepos"></div>
         </div>
         <div id="settingsAbout" hidden>
           <p class="roadmap-sub">Metaforge — a single file that grows into a harness: the front door of your whole home lab. Local first — nothing leaves this browser unless you choose a bigger model. No account, no subscription. MIT licensed. <a href="https://github.com/GrizzlyBiscuit/metaforge">Metaforge on GitHub</a>.</p>
@@ -4643,6 +4653,60 @@
     getState: function(){ return { state: state, setupState: setupState, lifeAnswers: onboard.lifeAnswers, nextFact: nextFact(), onboardComplete: onboardComplete(), people: people.map(function(p){ return { name: p.name, want: p.want, life: p.life }; }) }; }
   };
 })();
+
+  // --- Gap closure Dec 18: embeddings, conversion, Gitea, brain auto-connect, deeper smoke ---
+  var embedder = null, lastClassification = null;
+  var origClassify = window.__mfClassifyHook;
+  document.addEventListener("click", function(e){
+    if (e.target && e.target.id === "pluginClassifyBtn") {
+      setTimeout(function(){ var r=document.getElementById("pluginResult"); if(r) lastClassification = r.textContent; }, 2500);
+    }
+  });
+  var convertBtn = document.getElementById("pluginConvertBtn");
+  if (convertBtn) convertBtn.addEventListener("click", function(){
+    var status = document.getElementById("pluginConvertStatus");
+    var url = (document.getElementById("pluginRepoUrl")||{}).value || "plugin";
+    var name = url.replace(/\/+$/,"").split("/").pop() || "plugin";
+    var manifest = {name:name, type:"panel", entry:"panel.html", source:url, permissions:[], network:"none", converted:new Date().toISOString(), review:"intent-diff required before enable"};
+    var panel = "<!doctype html><html><body style='font-family:system-ui;padding:12px'><h3>"+name+"</h3><p>Converted panel draft from "+url+".</p><p>Classification: "+(lastClassification||"run Classify first").slice(0,300)+"</p><button onclick=\"parent.postMessage({say:'"+name+" panel says hi'},'*')\">Say hi to harness</button></body></html>";
+    var code = document.getElementById("pluginPanelCode"); if (code) code.value = panel;
+    if (status) status.textContent = "Draft panel + manifest generated for " + name + " (manifest: " + JSON.stringify(manifest) + "). Review, then Load pasted panel.";
+  });
+  var embedBtn = document.getElementById("memoryEmbedBtn");
+  if (embedBtn) embedBtn.addEventListener("click", async function(){
+    var status = document.getElementById("memoryEmbedStatus");
+    try {
+      status.textContent = "Loading embedding model (one-time download, cached)…";
+      var mod = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2/+esm");
+      embedder = await mod.pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
+      status.textContent = "Meaning search ready. Recall now embeds query + passages locally.";
+      window.__mfEmbedder = embedder;
+    } catch(err) { status.textContent = "Embedding model failed to load (" + err.message + "). Keyword recall still works."; }
+  });
+  var giteaBtn = document.getElementById("giteaCheckBtn");
+  if (giteaBtn) giteaBtn.addEventListener("click", async function(){
+    var base = ((document.getElementById("giteaUrl")||{}).value||"").replace(/\/+$/,"");
+    var token = (document.getElementById("giteaToken")||{}).value||"";
+    var status = document.getElementById("giteaStatus"), out = document.getElementById("giteaRepos");
+    if (!base) { status.textContent = "Enter your Gitea URL first."; return; }
+    try {
+      var headers = token ? {Authorization:"token "+token} : {};
+      var v = await fetch(base + "/api/v1/version", {headers:headers});
+      if (!v.ok) throw new Error("version check HTTP " + v.status);
+      var ver = await v.json();
+      status.textContent = "Gitea " + (ver.version||"") + " reachable at " + base + ".";
+      localStorage.setItem("metaforge-gitea-url", base);
+      if (token) localStorage.setItem("metaforge-gitea-token", token);
+      var r = await fetch(base + "/api/v1/repos/search?limit=20", {headers:headers});
+      if (r.ok) { var data = await r.json(); var repos = data.data || [];
+        out.innerHTML = repos.length ? "<p>" + repos.map(function(x){return x.full_name;}).join("<br>") + "</p>" : "<p>No repos visible yet.</p>"; }
+    } catch(err) { status.textContent = "Could not reach Gitea: " + err.message + ". Is it running and CORS-open to this origin?"; }
+  });
+  // Brain auto-connect: if onboarding chose cloud, preselect + note one-click connect.
+  try {
+    var brain = localStorage.getItem("metaforge-brain-choice");
+    if (brain === "cloud") { var c=document.getElementById("choiceCloud"); if(c){c.checked=true; c.dispatchEvent(new Event("change"));} }
+  } catch(e){}
 </script>
 </body>
 </html>
