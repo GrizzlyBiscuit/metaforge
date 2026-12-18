@@ -1,4 +1,4 @@
-# ⚒️ Build your own Metaforge at home, for free
+# Build your own Metaforge at home, for free
 
 Everybody wants a Jarvis. You do not have to be a billionaire in a comic book to build one.
 
@@ -57,3 +57,9 @@ Beginning. The file is the seed and it works: the chat, the profiles, the roadma
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Repo layout
+- `index.html` — the seed. Download, open, touch down to a folder.
+- `cli/metaforge.mjs` — touchdown / smoke / classify / memory / serve (same-origin /v1 proxy for local models).
+- `docs/ARCHITECTURE.md`, `docs/METHOD.md`, `docs/PLUGIN-CONVERSION.md`
+- Settings inside the seed: Local models catalog, Plugins classifier/converter, Gitea check, Memory, Health, What next starter pack.
