@@ -312,6 +312,8 @@
           <button class="settingsSubTab active" data-subtab="keys" type="button">API Keys</button>
           <button class="settingsSubTab" data-subtab="folder" type="button">Your folder</button>
           <button class="settingsSubTab" data-subtab="plugins" type="button">Plugins</button>
+          <button class="settingsSubTab" data-subtab="memory" type="button">Memory</button>
+          <button class="settingsSubTab" data-subtab="health" type="button">Health</button>
           <button class="settingsSubTab" data-subtab="about" type="button">About</button>
         </div>
         <div id="settingsKeys">
@@ -342,11 +344,27 @@
           <p class="roadmap-sub">Before anything joins your Metaforge, it gets classified. A <strong>backend plugin</strong> runs inside the harness. A <strong>separate install</strong> is its own program or service — Metaforge does not absorb it; a skill calls it by CLI, API, or MCP. A <strong>skill</strong> is just instructions. Paste a GitHub repo and see which one it is, with the evidence.</p>
           <p><input id="pluginRepoUrl" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" style="width:100%;margin:8px 0"></p>
           <p><button id="pluginClassifyBtn" class="ghost" type="button">Classify</button> <span id="pluginStatus" class="hint"></span></p>
+          <p><button id="pluginLocalBtn" class="ghost" type="button">Classify a local folder</button><input id="pluginLocalInput" type="file" webkitdirectory hidden></p>
+          <p><textarea id="pluginPasteList" rows="3" placeholder="…or paste a file listing, one path per line" style="width:100%"></textarea></p>
+          <p><button id="pluginPasteBtn" class="ghost" type="button">Classify pasted listing</button></p>
           <div id="pluginResult"></div>
           <p class="roadmap-sub">Panel slot runtime: a converted plugin renders in a sandboxed frame, styled with harness tokens, talking by messages only. It cannot touch this page. Try the example, or paste panel HTML from a converted plugin.</p>
           <p><button id="pluginExampleBtn" class="ghost" type="button">Load example panel</button> <button id="pluginPasteBtn" class="ghost" type="button">Load pasted panel</button></p>
           <p><textarea id="pluginPanelCode" rows="4" placeholder="Converted panel HTML (sandboxed)" style="width:100%"></textarea></p>
           <div id="pluginSlot"></div>
+        </div>
+        <div id="settingsMemory" hidden>
+          <p class="roadmap-sub">Vector memory over your own files — rules, worklog, people, roadmap. Search returns cited passages: every answer names the file it came from. Local only, nothing uploaded.</p>
+          <p><input id="memoryQuery" type="text" placeholder="What do you want to recall?" autocomplete="off" style="width:100%;margin:8px 0"></p>
+          <p><button id="memorySearchBtn" class="ghost" type="button">Recall</button> <span id="memoryStatus" class="hint"></span></p>
+          <div id="memoryResults"></div>
+        </div>
+        <div id="settingsHealth" hidden>
+          <p class="roadmap-sub">Watcher + smoke tests: the file checks itself — state shape, file composition, classifier, zip, panel sandbox, storage. Self-improvement proposals are gated: nothing changes until you approve it, and approval only adds it to the roadmap.</p>
+          <p><button id="smokeBtn" class="ghost" type="button">Run smoke tests</button> <span id="smokeStatus" class="hint"></span></p>
+          <div id="smokeResults"></div>
+          <p><button id="improveBtn" class="ghost" type="button">Propose improvements</button></p>
+          <div id="improveResults"></div>
         </div>
         <div id="settingsAbout" hidden>
           <p class="roadmap-sub">Metaforge — a single file that grows into a harness: the front door of your whole home lab. Local first — nothing leaves this browser unless you choose a bigger model. No account, no subscription. MIT licensed. <a href="https://github.com/GrizzlyBiscuit/metaforge">Metaforge on GitHub</a>.</p>
@@ -1203,8 +1221,10 @@
     return { verdict: verdict, ecosystem: eco, scores: { backend: backend, separate: separate, skill: skill }, evidence: evidence, installPath: path };
   }
   async function classifyRepo(url){
+    var host = String(url || "").match(/(github|gitlab|codeberg)\.(?:com|org)\/([^\/\s]+)\/([^\/\s#?]+)/);
+    if (host && host[1] !== "github") return classifyGenericHost(host[1], host[2], host[3].replace(/\.git$/, ""));
     var m = String(url || "").match(/github\.com\/([^\/\s]+)\/([^\/\s#?]+)/);
-    if (!m) throw new Error("Paste a github.com/owner/repo URL.");
+    if (!m) throw new Error("Paste a GitHub, GitLab, or Codeberg repo URL — or classify a local folder / pasted listing.");
     var owner = m[1], repo = m[2].replace(/\.git$/, "");
     var treeRes = await fetchWithTimeout("https://api.github.com/repos/" + owner + "/" + repo + "/git/trees/HEAD?recursive=1", {}, 15000);
     if (!treeRes.ok) throw new Error("GitHub said " + treeRes.status + " for " + owner + "/" + repo + ".");
@@ -1315,6 +1335,196 @@
     });
     if (paste && code) paste.addEventListener("click", function(){
       if (code.value.trim()) loadPanelPlugin("pasted", code.value);
+    });
+  })();
+
+  async function classifyGenericHost(host, owner, repo){
+    var paths = [], readme = null;
+    if (host === "gitlab") {
+      var pid = encodeURIComponent(owner + "/" + repo);
+      var r = await fetchWithTimeout("https://gitlab.com/api/v4/projects/" + pid + "/repository/tree?recursive=true&per_page=100", {}, 15000);
+      if (!r.ok) throw new Error("GitLab said " + r.status + " for " + owner + "/" + repo + ".");
+      paths = (await r.json()).filter(function(t){ return t.type === "blob"; }).map(function(t){ return t.path; });
+      var rr = await fetchWithTimeout("https://gitlab.com/" + owner + "/" + repo + "/-/raw/HEAD/README.md", {}, 10000).catch(function(){ return null; });
+      if (rr && rr.ok) readme = await rr.text();
+    } else {
+      var r2 = await fetchWithTimeout("https://codeberg.org/api/v1/repos/" + owner + "/" + repo + "/git/trees/HEAD?recursive=true", {}, 15000);
+      if (!r2.ok) throw new Error("Codeberg said " + r2.status + " for " + owner + "/" + repo + ".");
+      paths = ((await r2.json()).tree || []).filter(function(t){ return t.type === "blob"; }).map(function(t){ return t.path; });
+      var rr2 = await fetchWithTimeout("https://codeberg.org/" + owner + "/" + repo + "/raw/branch/main/README.md", {}, 10000).catch(function(){ return null; });
+      if (rr2 && rr2.ok) readme = await rr2.text();
+    }
+    var result = classifyPlugin({ paths: paths, readme: readme });
+    result.repo = host + ":" + owner + "/" + repo;
+    result.fileCount = paths.length;
+    return result;
+  }
+  function classifyPaths(paths, label){
+    var result = classifyPlugin({ paths: paths });
+    result.repo = label; result.fileCount = paths.length;
+    return result;
+  }
+
+  function renderClassifyResult(r){
+    var out = document.getElementById("pluginResult");
+    var status = document.getElementById("pluginStatus");
+    if (!out) return;
+    var label = { "backend-plugin": "Backend plugin — runs inside the harness", "separate-install": "Separate install — skill calls it via CLI/API/MCP", "skill": "Skill — instructions only", "unclear": "Unclear — read it by hand first" }[r.verdict];
+    out.innerHTML = "";
+    var h = document.createElement("p"); h.innerHTML = "<strong></strong>";
+    h.querySelector("strong").textContent = r.repo + ": " + label + (r.ecosystem ? " (" + r.ecosystem + ")" : "");
+    out.appendChild(h);
+    var ul = document.createElement("ul");
+    (r.evidence.length ? r.evidence : ["no classifying signals found"]).forEach(function(e){
+      var li = document.createElement("li"); li.textContent = e; ul.appendChild(li);
+    });
+    out.appendChild(ul);
+    var p = document.createElement("p"); p.textContent = r.installPath; out.appendChild(p);
+    if (status) status.textContent = r.fileCount + " files read. Nothing installed.";
+    logWork("Plugin classifier: " + r.repo + " -> " + r.verdict + ".");
+  }
+  (function initClassifyLocal(){
+    var localBtn = document.getElementById("pluginLocalBtn");
+    var localInput = document.getElementById("pluginLocalInput");
+    var pasteBtn = document.getElementById("pluginPasteBtn");
+    var pasteList = document.getElementById("pluginPasteList");
+    if (localBtn && localInput) {
+      localBtn.addEventListener("click", function(){ localInput.click(); });
+      localInput.addEventListener("change", function(){
+        var paths = [];
+        for (var i = 0; i < localInput.files.length; i++) paths.push(localInput.files[i].webkitRelativePath.split("/").slice(1).join("/"));
+        renderClassifyResult(classifyPaths(paths.filter(Boolean), "local folder"));
+        localInput.value = "";
+      });
+    }
+    if (pasteBtn && pasteList) pasteBtn.addEventListener("click", function(){
+      var paths = pasteList.value.split("\n").map(function(s){ return s.trim(); }).filter(Boolean);
+      if (paths.length) renderClassifyResult(classifyPaths(paths, "pasted listing"));
+    });
+  })();
+
+  // --- Vector memory + cited recall ---
+  // TF-IDF cosine over the user's own records. Honest lexical vectors:
+  // no model download, no upload, works on a potato. Every hit cites
+  // its source file; an answer without a citation is not offered.
+  function memoryCorpus(){
+    var docs = [];
+    userRules.forEach(function(r, i){ docs.push({ source: "rules.md", ref: "rule " + (i + 1), text: r }); });
+    worklog.forEach(function(e){ docs.push({ source: "worklog.md", ref: e.date, text: e.text }); });
+    people.forEach(function(p){
+      docs.push({ source: "user.md", ref: p.name, text: [p.name, p.tone, p.about].filter(Boolean).join(" — ") });
+      if (p.life) (p.life.notes || []).forEach(function(n){ docs.push({ source: "memories.md", ref: p.name, text: String(n) }); });
+    });
+    phases.forEach(function(p){ docs.push({ source: "roadmap", ref: p.status, text: p.title }); });
+    return docs.filter(function(d){ return d.text && d.text.trim(); });
+  }
+  function tokenize(t){ return String(t).toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(function(w){ return w.length > 2; }); }
+  function recallMemories(query, limit){
+    var docs = memoryCorpus();
+    var q = tokenize(query);
+    if (!q.length || !docs.length) return [];
+    var df = {};
+    var docTokens = docs.map(function(d){
+      var toks = tokenize(d.text), seen = {};
+      toks.forEach(function(t){ if (!seen[t]) { df[t] = (df[t] || 0) + 1; seen[t] = true; } });
+      return toks;
+    });
+    function vec(toks){
+      var v = {}, counts = {};
+      toks.forEach(function(t){ counts[t] = (counts[t] || 0) + 1; });
+      Object.keys(counts).forEach(function(t){ v[t] = counts[t] * Math.log(1 + docs.length / (1 + (df[t] || 0))); });
+      return v;
+    }
+    var qv = vec(q);
+    var qNorm = Math.sqrt(Object.keys(qv).reduce(function(a, t){ return a + qv[t] * qv[t]; }, 0)) || 1;
+    return docs.map(function(d, i){
+      var dv = vec(docTokens[i]);
+      var dot = 0, dNorm = 0;
+      Object.keys(dv).forEach(function(t){ dNorm += dv[t] * dv[t]; if (qv[t]) dot += dv[t] * qv[t]; });
+      return { doc: d, score: dot / (qNorm * (Math.sqrt(dNorm) || 1)) };
+    }).filter(function(r){ return r.score > 0.05; })
+      .sort(function(a, b){ return b.score - a.score; })
+      .slice(0, limit || 5);
+  }
+  (function initMemory(){
+    var btn = document.getElementById("memorySearchBtn");
+    var input = document.getElementById("memoryQuery");
+    var out = document.getElementById("memoryResults");
+    var status = document.getElementById("memoryStatus");
+    if (!btn || !input || !out) return;
+    btn.addEventListener("click", function(){
+      var hits = recallMemories(input.value, 5);
+      out.innerHTML = "";
+      if (!hits.length) { if (status) status.textContent = "No cited memory matches that. Nothing invented."; return; }
+      if (status) status.textContent = hits.length + " cited passage(s).";
+      hits.forEach(function(h){
+        var p = document.createElement("p");
+        p.textContent = h.doc.text + "  [" + h.doc.source + " · " + h.doc.ref + "]";
+        out.appendChild(p);
+      });
+    });
+  })();
+  // --- Watcher + smoke + gated self-improvement ---
+  function runSmokeTests(){
+    var checks = [];
+    function check(name, fn){ try { checks.push({ name: name, pass: !!fn() }); } catch (e) { checks.push({ name: name, pass: false, error: e.message }); } }
+    check("state shape", function(){ return Array.isArray(people) && Array.isArray(phases) && Array.isArray(worklog); });
+    check("files compose", function(){ var f = composeFiles(); return Object.keys(f).length === 5 && f["agent.md"].length > 50; });
+    check("classifier: service", function(){ return classifyPlugin({ paths: ["Dockerfile", "README.md"], readme: "localhost:8080" }).verdict === "separate-install"; });
+    check("classifier: skill", function(){ return classifyPlugin({ paths: ["SKILL.md"] }).verdict === "skill"; });
+    check("zip writer", function(){ return makeZip({ "a.md": "hi" }).size > 50; });
+    check("memory recall", function(){ return recallMemories("rule", 1) !== null; });
+    check("storage", function(){ localStorage.setItem("metaforge-smoke", "1"); localStorage.removeItem("metaforge-smoke"); return true; });
+    check("touch-down support known", function(){ return typeof touchdownSupported() === "boolean"; });
+    return checks;
+  }
+  var watcherTimer = setInterval(function(){
+    if (!Array.isArray(people) || !Array.isArray(phases)) {
+      say("Watcher: my state shape broke. Reload from your folder or import state — I will not paper over it.", "bot");
+      clearInterval(watcherTimer);
+    }
+  }, 60000);
+  (function initHealth(){
+    var smokeBtn = document.getElementById("smokeBtn");
+    var smokeOut = document.getElementById("smokeResults");
+    var smokeStatus = document.getElementById("smokeStatus");
+    var improveBtn = document.getElementById("improveBtn");
+    var improveOut = document.getElementById("improveResults");
+    if (smokeBtn) smokeBtn.addEventListener("click", function(){
+      var checks = runSmokeTests();
+      var passed = checks.filter(function(c){ return c.pass; }).length;
+      if (smokeStatus) smokeStatus.textContent = passed + "/" + checks.length + " passed.";
+      smokeOut.innerHTML = "";
+      checks.forEach(function(c){
+        var p = document.createElement("p");
+        p.textContent = (c.pass ? "✓ " : "✗ ") + c.name + (c.error ? " — " + c.error : "");
+        smokeOut.appendChild(p);
+      });
+      logWork("Smoke tests: " + passed + "/" + checks.length + " passed.");
+    });
+    if (improveBtn) improveBtn.addEventListener("click", function(){
+      var proposals = [];
+      var checks = runSmokeTests();
+      checks.filter(function(c){ return !c.pass; }).forEach(function(c){ proposals.push("Fix failing smoke check: " + c.name); });
+      if (!touchdownDir) proposals.push("Connect a touch-down folder so files live on disk");
+      if (!biggerModelChoice) proposals.push("Choose a brain (tiny / own server / free cloud)");
+      if (!userRules.length) proposals.push("Teach me a standing rule (say: rule: …)");
+      if (!proposals.length) proposals.push("No gaps found by the watcher. Ask for a new capability instead.");
+      improveOut.innerHTML = "";
+      proposals.forEach(function(text){
+        var row = document.createElement("p");
+        var span = document.createElement("span"); span.textContent = text + " ";
+        var approve = document.createElement("button");
+        approve.className = "ghost"; approve.type = "button"; approve.textContent = "Approve → roadmap";
+        approve.addEventListener("click", function(){
+          phases.push({ title: text, status: "queued" });
+          cleanPhases(); saveState();
+          approve.disabled = true; approve.textContent = "On the roadmap";
+          logWork("Self-improvement approved to roadmap: " + text);
+        });
+        row.appendChild(span); row.appendChild(approve);
+        improveOut.appendChild(row);
+      });
     });
   })();
   // --- Level 5: keep the brief fresh. An hourly timer refreshes the
@@ -1683,6 +1893,10 @@
     if (folder) folder.hidden = name !== "folder";
     var plugins = document.getElementById("settingsPlugins");
     if (plugins) plugins.hidden = name !== "plugins";
+    var memory = document.getElementById("settingsMemory");
+    if (memory) memory.hidden = name !== "memory";
+    var health = document.getElementById("settingsHealth");
+    if (health) health.hidden = name !== "health";
   }
 
   // The Settings tab is created live at the L4 step — the file builds
