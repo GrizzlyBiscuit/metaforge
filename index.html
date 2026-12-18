@@ -310,6 +310,7 @@
         <h2>Settings</h2>
         <div class="settings-subtabs" role="tablist" aria-label="Settings sections">
           <button class="settingsSubTab active" data-subtab="keys" type="button">API Keys</button>
+          <button class="settingsSubTab" data-subtab="folder" type="button">Your folder</button>
           <button class="settingsSubTab" data-subtab="about" type="button">About</button>
         </div>
         <div id="settingsKeys">
@@ -329,6 +330,10 @@
             </label>
           </div>
           <p><button id="saveKeysBtn" class="ghost" type="button">Save keys</button> <span id="keysSavedNote" class="hint"></span></p>
+        </div>
+        <div id="settingsFolder" hidden>
+          <p class="roadmap-sub">Touch-down: connect a folder on this computer and Metaforge keeps its five files there — agent, memories, user, rules, worklog — plus its state. Plain files, yours to read and edit. Edit one outside and Metaforge notices and offers to reload from the folder. Nothing is uploaded; the folder never leaves this machine. Needs a Chromium browser (Chrome, Edge, Brave); other browsers keep using downloads.</p>
+          <p><button id="folderConnectBtn" class="ghost" type="button">Connect a folder</button> <button id="folderReloadBtn" class="ghost" type="button" hidden>Reload from folder</button> <span id="folderStatus" class="hint">No folder connected.</span></p>
         </div>
         <div id="settingsAbout" hidden>
           <p class="roadmap-sub">Metaforge — a single file that grows into a harness: the front door of your whole home lab. Local first — nothing leaves this browser unless you choose a bigger model. No account, no subscription. MIT licensed. <a href="https://github.com/GrizzlyBiscuit/metaforge">Metaforge on GitHub</a>.</p>
@@ -513,6 +518,7 @@
         timezone: timezone, biggerModelChoice: biggerModelChoice,
         savedAt: new Date().toISOString().slice(0, 10)
       }));
+      if (typeof scheduleTouchdownWrite === "function") scheduleTouchdownWrite();
     } catch (e) { /* storage full or blocked: the file still works, it just forgets */ }
   }
   // Junk phases crept in when casual words ("keep going", "i want to get
@@ -903,6 +909,160 @@
     var st = document.getElementById("filesStatus");
     if (st) st.textContent = "Five files, written from what I know — " + people.length + (people.length === 1 ? " person, " : " people, ") + worklog.length + " log entries. On a PC they live on disk; here, download them.";
   }
+
+  // --- Touch-down: the folder is the home, plain files are the truth ---
+  // Connect a folder (File System Access API, Chromium) and the five
+  // files + state live there, rewritten on every save (debounced).
+  // External edits are detected by polling lastModified (local only,
+  // 5s) and offered as a reload — never silently overwritten: while an
+  // external change is pending, writes pause until the user chooses.
+  // The handle persists in IndexedDB; permission is re-asked on return.
+  var touchdownDir = null;
+  var touchdownStamps = {};
+  var touchdownWriteTimer = null;
+  var touchdownExternalPending = false;
+  var TOUCHDOWN_FILES = ["agent.md", "memories.md", "user.md", "rules.md", "worklog.md", "metaforge-state.json"];
+  function touchdownSupported(){ return typeof window.showDirectoryPicker === "function"; }
+  function touchdownStatus(text){
+    var el = document.getElementById("folderStatus");
+    if (el) el.textContent = text;
+    var badge = document.getElementById("filesBadge");
+    if (badge && touchdownDir) badge.textContent = "Living in your folder: " + touchdownDir.name;
+  }
+  function touchdownIdb(mode, fn){
+    return new Promise(function(resolve){
+      try {
+        var req = indexedDB.open("metaforge-touchdown", 1);
+        req.onupgradeneeded = function(){ req.result.createObjectStore("handles"); };
+        req.onerror = function(){ resolve(null); };
+        req.onsuccess = function(){
+          var tx = req.result.transaction("handles", mode);
+          var store = tx.objectStore("handles");
+          fn(store, resolve);
+          tx.onerror = function(){ resolve(null); };
+        };
+      } catch (e) { resolve(null); }
+    });
+  }
+  function touchdownRememberHandle(handle){
+    touchdownIdb("readwrite", function(store, resolve){ store.put(handle, "dir"); resolve(true); });
+  }
+  function touchdownRecallHandle(){
+    return touchdownIdb("readonly", function(store, resolve){
+      var get = store.get("dir");
+      get.onsuccess = function(){ resolve(get.result || null); };
+      get.onerror = function(){ resolve(null); };
+    });
+  }
+  async function touchdownWriteAll(){
+    if (!touchdownDir || touchdownExternalPending) return false;
+    var files = composeFiles();
+    files["metaforge-state.json"] = JSON.stringify(exportState(), null, 2);
+    for (var i = 0; i < TOUCHDOWN_FILES.length; i++) {
+      var name = TOUCHDOWN_FILES[i];
+      var fh = await touchdownDir.getFileHandle(name, { create: true });
+      var w = await fh.createWritable();
+      await w.write(files[name]);
+      await w.close();
+      var f = await fh.getFile();
+      touchdownStamps[name] = f.lastModified;
+    }
+    touchdownStatus("Connected: " + touchdownDir.name + " — files written " + new Date().toLocaleTimeString() + ".");
+    return true;
+  }
+  function scheduleTouchdownWrite(){
+    if (!touchdownDir || touchdownExternalPending) return;
+    if (touchdownWriteTimer) clearTimeout(touchdownWriteTimer);
+    touchdownWriteTimer = setTimeout(function(){
+      touchdownWriteAll().catch(function(e){ touchdownStatus("Folder write failed: " + e.message); });
+    }, 800);
+  }
+  async function touchdownReadState(){
+    try {
+      var fh = await touchdownDir.getFileHandle("metaforge-state.json");
+      var f = await fh.getFile();
+      return JSON.parse(await f.text());
+    } catch (e) { return null; }
+  }
+  async function touchdownReload(){
+    var s = await touchdownReadState();
+    if (s && importStateObj(s)) {
+      touchdownExternalPending = false;
+      var btn = document.getElementById("folderReloadBtn");
+      if (btn) btn.hidden = true;
+      await touchdownWriteAll();
+      say("Reloaded from your folder. The files there are the truth; I am caught up.", "bot");
+      return true;
+    }
+    touchdownStatus("Could not read a valid state from that folder.");
+    return false;
+  }
+  async function touchdownWatch(){
+    if (!touchdownDir || touchdownExternalPending) return;
+    for (var i = 0; i < TOUCHDOWN_FILES.length; i++) {
+      var name = TOUCHDOWN_FILES[i];
+      try {
+        var fh = await touchdownDir.getFileHandle(name);
+        var f = await fh.getFile();
+        if (touchdownStamps[name] && f.lastModified > touchdownStamps[name] + 500) {
+          touchdownExternalPending = true;
+          var btn = document.getElementById("folderReloadBtn");
+          if (btn) btn.hidden = false;
+          touchdownStatus("A file in " + touchdownDir.name + " changed outside Metaforge (" + name + "). Writes paused — reload from the folder, or reconnect to overwrite.");
+          say("One of my files changed in your folder — " + name + ". I paused writing so I do not overwrite your edit. Reload from the folder in Settings > Your folder when ready.", "bot");
+          return;
+        }
+      } catch (e) { /* file not there yet */ }
+    }
+  }
+  async function touchdownConnect(handle){
+    touchdownDir = handle;
+    touchdownExternalPending = false;
+    touchdownRememberHandle(handle);
+    var existing = await touchdownReadState();
+    if (existing && Array.isArray(existing.people) && existing.people.length && !people.length) {
+      importStateObj(existing);
+      say("Found an existing Metaforge in " + handle.name + " — picked it up from the folder.", "bot");
+    }
+    await touchdownWriteAll();
+    logWork("Touch-down: folder connected (" + handle.name + "); files live on disk.");
+    say("Touch-down. My files now live in " + handle.name + " — plain files you can read and edit. Edit one and I will notice.", "bot");
+  }
+  (function initTouchdown(){
+    var connectBtn = document.getElementById("folderConnectBtn");
+    var reloadBtn = document.getElementById("folderReloadBtn");
+    if (!connectBtn) return;
+    if (!touchdownSupported()) {
+      connectBtn.disabled = true;
+      touchdownStatus("This browser cannot connect a folder (needs Chrome, Edge, or Brave). Downloads still work.");
+      return;
+    }
+    connectBtn.addEventListener("click", async function(){
+      try {
+        var handle = await window.showDirectoryPicker({ mode: "readwrite" });
+        await touchdownConnect(handle);
+      } catch (e) {
+        if (e && e.name !== "AbortError") touchdownStatus("Folder connect failed: " + e.message);
+      }
+    });
+    if (reloadBtn) reloadBtn.addEventListener("click", function(){ touchdownReload(); });
+    setInterval(touchdownWatch, 5000);
+    touchdownRecallHandle().then(async function(handle){
+      if (!handle) return;
+      try {
+        var perm = await handle.queryPermission({ mode: "readwrite" });
+        if (perm === "granted") { touchdownDir = handle; await touchdownWriteAll(); }
+        else {
+          connectBtn.textContent = "Reconnect folder: " + handle.name;
+          touchdownStatus("Folder remembered: " + handle.name + ". Reconnect to resume writing there.");
+          connectBtn.onclick = async function(){
+            var p = await handle.requestPermission({ mode: "readwrite" });
+            if (p === "granted") await touchdownConnect(handle);
+          };
+        }
+      } catch (e) { /* stale handle: picker path still works */ }
+    });
+  })();
   // --- Level 5: keep the brief fresh. An hourly timer refreshes the
   // brief while this tab is open. True away-work belongs to the harness.
   function startAwayTimer(){
@@ -1263,8 +1423,10 @@
     }
     var keys = document.getElementById("settingsKeys");
     var about = document.getElementById("settingsAbout");
+    var folder = document.getElementById("settingsFolder");
     if (keys) keys.hidden = name !== "keys";
     if (about) about.hidden = name !== "about";
+    if (folder) folder.hidden = name !== "folder";
   }
 
   // The Settings tab is created live at the L4 step — the file builds
