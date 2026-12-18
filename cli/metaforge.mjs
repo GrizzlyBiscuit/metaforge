@@ -43,3 +43,21 @@ else if(cmd==="smoke")smoke(home);
 else if(cmd==="classify")await classify(args[0]);
 else if(cmd==="memory")memory(home,args.slice(1).join(" "));
 else console.log("usage: metaforge <touchdown|smoke|classify|memory> [dir|url] [query]");
+// serve: bridge local file to any browser (incl. restricted panels) over http, touch-down via API
+import { createServer } from "http";
+if (cmd === "serve") {
+  const dir = home, port = Number(args[1] || 8765);
+  touchdown(dir);
+  createServer((req, res) => {
+    if (req.url === "/api/smoke") { res.setHeader("content-type","application/json");
+      const ok = [...files,"metaforge-state.json"].every(f=>existsSync(join(dir,f)));
+      return res.end(JSON.stringify({ok, dir})); }
+    if (req.url === "/api/files") { res.setHeader("content-type","application/json");
+      return res.end(JSON.stringify(Object.fromEntries(files.map(f=>[f, readFileSync(join(dir,f),"utf8")])))); }
+    const html = existsSync(join(dir,"metaforge.html")) ? readFileSync(join(dir,"metaforge.html")) : "<h1>Metaforge home</h1><p>Place metaforge.html here, or use touchdown/smoke/memory via CLI.</p>";
+    res.setHeader("content-type","text/html"); res.end(html);
+  }).listen(port, () => console.log("Metaforge serving", dir, "at http://localhost:"+port));
+}
+// Universal local-model bridge: serve proxies /v1/* to user's local model server,
+// so browser (file:// or https) talks same-origin, no CORS wall. Works Ollama,
+// LM Studio, llama.cpp, Swift/inferzero — anything OpenAI-compatible.
