@@ -2750,7 +2750,13 @@
     return out;
   }
   async function chatWithModel(text){
-    var messages = [{ role: "system", content: systemPrompt() }]
+    var cited = "";
+    try {
+      var hits = recallMemories(text, 3);
+      if (window.__mfEmbedder && hits.length) cited = "Cited memory (meaning search loaded): " + hits.map(function(h){return h.doc.text+" ["+h.doc.source+" · "+h.doc.ref+"]";}).join(" | ");
+      else if (hits.length) cited = "Cited memory: " + hits.map(function(h){return h.doc.text+" ["+h.doc.source+" · "+h.doc.ref+"]";}).join(" | ");
+    } catch(e) {}
+    var messages = [{ role: "system", content: systemPrompt() + (cited ? " Use only this cited memory for personal facts, cite sources: " + cited : "") }]
       .concat(chatHistory.slice(-10))
       .concat([{ role: "user", content: text }]);
     var reply = await modelReply(messages, 256, 0.7);
@@ -4812,7 +4818,7 @@
     if(!url){status.textContent="Paste a repo URL and Classify first.";return;}
     status.textContent="Reading source…";
     try{
-      var src=await mfFetchRepo(url), intent=mfIntent(src);
+      var src=await mfFetchRepo(url), intent=mfIntent(src); try{ var brainIntent=await modelReply([{role:'system',content:'Extract plugin intent as JSON {surfaces:[],permissions:[],summary:""}. Surfaces from panel,skill,theme-tokens,separate-install.'},{role:'user',content:(src.description||'')+'\n'+(src.readme||'').slice(0,4000)}],300,0.2); if(brainIntent){ var parsed=JSON.parse(brainIntent.replace(/```json|```/g,'')); if(parsed.surfaces&&parsed.surfaces.length)intent.surfaces=parsed.surfaces; if(parsed.permissions)intent.permissions=parsed.permissions; intent.summary=parsed.summary||''; } }catch(e){}
       var manifest={name:src.repo,type:"panel",entry:"panel.html",source:url,license:src.license,sourceRef:src.sha,surfaces:intent.surfaces,permissions:intent.permissions,network:intent.permissions.join(" ").includes("network")?"review":"none",converted:new Date().toISOString(),review:"intent-diff required before enable"};
       var sections=intent.headings.map(function(h){return "<section><h4>"+h.replace(/^#+\s*/,"")+"</h4></section>";}).join("");
       var panel="<!doctype html><html><body style='font-family:system-ui;padding:12px'><h3>"+src.repo+"</h3><p>"+(src.description||"Converted panel")+"</p>"+sections+"<p>Surfaces: "+intent.surfaces.join(", ")+"</p><button onclick=\"parent.postMessage({say:'"+src.repo+" panel ready'},'*')\">Say hi to harness</button></body></html>";
@@ -4828,7 +4834,7 @@
     }catch(err){status.textContent="Conversion failed: "+err.message;}
   });
 
-  window.metaforge={version:1,smoke:function(){var b=document.getElementById('smokeBtn');if(b)b.click();return (document.getElementById('smokeStatus')||{}).textContent;},folderStatus:function(){return (document.getElementById('folderStatus')||{}).textContent;}};
+  window.metaforge={version:2,smoke:function(){var b=document.getElementById('smokeBtn');if(b)b.click();return (document.getElementById('smokeStatus')||{}).textContent;},folderStatus:function(){return (document.getElementById('folderStatus')||{}).textContent;}};
 
   var funOut=document.getElementById("funOut");
   function funSay(t){ if(funOut) funOut.innerHTML="<p>"+t+"</p>"; }

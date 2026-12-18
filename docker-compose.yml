@@ -1,0 +1,15 @@
+services:
+  gitea:
+    image: gitea/gitea:latest
+    ports: ["3000:3000"]
+    volumes: ["./gitea-data:/data"]
+  ollama:
+    image: ollama/ollama:latest
+    ports: ["11434:11434"]
+    volumes: ["./ollama-data:/root/.ollama"]
+  metaforge-serve:
+    image: node:22-alpine
+    working_dir: /app
+    volumes: ["./:/app"]
+    command: node cli/metaforge.mjs serve /app 8765
+    ports: ["8765:8765"]
