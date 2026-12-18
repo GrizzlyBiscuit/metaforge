@@ -353,6 +353,7 @@
           <p><button id="pluginExampleBtn" class="ghost" type="button">Load example panel</button> <button id="pluginPanelLoadBtn" class="ghost" type="button">Load pasted panel</button></p>
           <p><textarea id="pluginPanelCode" rows="4" placeholder="Converted panel HTML (sandboxed)" style="width:100%"></textarea></p>
           <p><button id="pluginFolderBtn" class="ghost" type="button">Load plugins from touch-down folder</button> <span id="pluginFolderStatus" class="hint">plugins/&lt;name&gt;/metaforge.json + panel.html</span></p>
+          <div id="pluginConvertOut"></div>
           <div id="pluginRegistry"></div>
           <div id="pluginSlot"></div>
         </div>
@@ -4707,6 +4708,54 @@
     var brain = localStorage.getItem("metaforge-brain-choice");
     if (brain === "cloud") { var c=document.getElementById("choiceCloud"); if(c){c.checked=true; c.dispatchEvent(new Event("change"));} }
   } catch(e){}
+
+  // --- Full conversion pipeline: read -> intent -> map -> rewrite -> diff -> prove -> pin ---
+  async function mfFetchRepo(url){
+    var m = url.match(/github\.com\/([^\/]+)\/([^\/\s]+)/);
+    if (!m) throw new Error("GitHub URL needed for source read (other hosts: paste listing + README manually)");
+    var owner=m[1], repo=m[2].replace(/\.git$/,"");
+    var meta = await (await fetch("https://api.github.com/repos/"+owner+"/"+repo)).json();
+    var readme = "";
+    try { var r = await fetch("https://api.github.com/repos/"+owner+"/"+repo+"/readme", {headers:{Accept:"application/vnd.github.raw"}}); if(r.ok) readme = (await r.text()).slice(0,12000); } catch(e){}
+    var tree = [];
+    try { var t = await (await fetch("https://api.github.com/repos/"+owner+"/"+repo+"/git/trees/"+(meta.default_branch||"main")+"?recursive=1")).json(); tree=(t.tree||[]).map(function(x){return x.path;}); } catch(e){}
+    return {owner:owner, repo:repo, description:meta.description||"", license:(meta.license||{}).spdx_id||"unknown", sha:meta.pushed_at||"", readme:readme, tree:tree};
+  }
+  function mfIntent(src){
+    var text=(src.description+" "+src.readme).toLowerCase();
+    var surfaces=[]; if(/dashboard|panel|ui|widget|chart|graph/.test(text))surfaces.push("panel");
+    if(/cli|command.line|terminal/.test(text))surfaces.push("cli-skill");
+    if(/api|endpoint|server|http/.test(text))surfaces.push("api-skill");
+    if(/theme|color|style/.test(text))surfaces.push("theme-tokens");
+    if(!surfaces.length)surfaces.push("panel");
+    var perms=[]; if(/token|api.key|auth/.test(text))perms.push("credentials (review)");
+    if(/fetch|http|network|download/.test(text))perms.push("network (review)");
+    if(/file|folder|disk/.test(text))perms.push("files (review)");
+    var headings=(src.readme.match(/^#{1,3}\s+.+$/gm)||[]).slice(0,8);
+    return {surfaces:surfaces, permissions:perms, headings:headings};
+  }
+  var convertBtn2=document.getElementById("pluginConvertBtn");
+  if(convertBtn2) convertBtn2.addEventListener("click", async function(){
+    var status=document.getElementById("pluginConvertStatus"), out=document.getElementById("pluginConvertOut");
+    var url=((document.getElementById("pluginRepoUrl")||{}).value||"").trim();
+    if(!url){status.textContent="Paste a repo URL and Classify first.";return;}
+    status.textContent="Reading source…";
+    try{
+      var src=await mfFetchRepo(url), intent=mfIntent(src);
+      var manifest={name:src.repo,type:"panel",entry:"panel.html",source:url,license:src.license,sourceRef:src.sha,surfaces:intent.surfaces,permissions:intent.permissions,network:intent.permissions.join(" ").includes("network")?"review":"none",converted:new Date().toISOString(),review:"intent-diff required before enable"};
+      var sections=intent.headings.map(function(h){return "<section><h4>"+h.replace(/^#+\s*/,"")+"</h4></section>";}).join("");
+      var panel="<!doctype html><html><body style='font-family:system-ui;padding:12px'><h3>"+src.repo+"</h3><p>"+(src.description||"Converted panel")+"</p>"+sections+"<p>Surfaces: "+intent.surfaces.join(", ")+"</p><button onclick=\"parent.postMessage({say:'"+src.repo+" panel ready'},'*')\">Say hi to harness</button></body></html>";
+      var code=document.getElementById("pluginPanelCode"); if(code)code.value=panel;
+      out.innerHTML="<p><strong>Intent-diff (review before enable)</strong></p><p>Original: "+src.owner+"/"+src.repo+" — "+(src.description||"no description")+" · license "+src.license+" · "+src.tree.length+" files</p><p>Converted: sandboxed panel, surfaces "+intent.surfaces.join(", ")+", permissions "+(intent.permissions.join(", ")||"none detected")+"</p><p>Unmapped/needs review: anything requiring native code, background service, or credentials stays separate-install + skill.</p><p>Manifest: <code>"+JSON.stringify(manifest)+"</code></p><p><button id='mfProveBtn' class='ghost' type='button'>Sandbox-prove converted panel</button> <span id='mfProveStatus' class='hint'></span></p>";
+      status.textContent="Conversion draft ready for intent-diff review. Nothing enabled.";
+      var prove=document.getElementById("mfProveBtn");
+      if(prove)prove.addEventListener("click",function(){
+        var slot=document.getElementById("pluginSlot"); slot.innerHTML="";
+        var f=document.createElement("iframe"); f.setAttribute("sandbox","allow-scripts"); f.style.width="100%"; f.style.minHeight="180px"; f.srcdoc=panel; slot.appendChild(f);
+        document.getElementById("mfProveStatus").textContent="Loaded in sandbox (opaque origin, bridge only). Click through it; enable only after intent-diff passes.";
+      });
+    }catch(err){status.textContent="Conversion failed: "+err.message;}
+  });
 </script>
 </body>
 </html>
