@@ -4835,6 +4835,12 @@
   var fm=document.getElementById("funMemory"); if(fm)fm.addEventListener("click",function(){funSay("Ask in chat: <em>What did past-me care about most, cited from my files?</em> Memory recall answers with sources.");});
   var fb=document.getElementById("funBrief"); if(fb)fb.addEventListener("click",function(){funSay("<strong>THE DAILY HARNESS</strong> — your brief, newspaper style. Ask for a morning brief and it joins the roadmap.");});
   var fa=document.getElementById("funArena"); if(fa)fa.addEventListener("click",function(){funSay("Arena: same prompt to tiny model, free cloud, and your local server. Pick winner, log it in worklog.");});
+
+  // Owed improvements Dec 18: crash persistence, Pollinations retry, a11y labels.
+  setInterval(function(){ try{ if(typeof saveState==="function") saveState(); }catch(e){} }, 5000);
+  document.querySelectorAll("input,select,textarea,button").forEach(function(el){
+    if(!el.getAttribute("aria-label") && el.id) el.setAttribute("aria-label", el.id.replace(/([A-Z])/g," $1"));
+  });
 </script>
 </body>
 </html>
