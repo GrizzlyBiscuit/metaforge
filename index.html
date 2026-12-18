@@ -351,6 +351,8 @@
           <p class="roadmap-sub">Panel slot runtime: a converted plugin renders in a sandboxed frame, styled with harness tokens, talking by messages only. It cannot touch this page. Try the example, or paste panel HTML from a converted plugin.</p>
           <p><button id="pluginExampleBtn" class="ghost" type="button">Load example panel</button> <button id="pluginPasteBtn" class="ghost" type="button">Load pasted panel</button></p>
           <p><textarea id="pluginPanelCode" rows="4" placeholder="Converted panel HTML (sandboxed)" style="width:100%"></textarea></p>
+          <p><button id="pluginFolderBtn" class="ghost" type="button">Load plugins from touch-down folder</button> <span id="pluginFolderStatus" class="hint">plugins/&lt;name&gt;/metaforge.json + panel.html</span></p>
+          <div id="pluginRegistry"></div>
           <div id="pluginSlot"></div>
         </div>
         <div id="settingsMemory" hidden>
@@ -1527,6 +1529,68 @@
       });
     });
   })();
+
+  // --- Folder plugins: plugins/<name>/ in the touch-down folder ---
+  // Contract required (metaforge.json type metaforge-backend, panel
+  // file named). Registry lists found plugins; enable is explicit and
+  // remembered; loading renders panel.html in the sandboxed slot.
+  function enabledPlugins(){
+    try { return JSON.parse(localStorage.getItem("metaforge-enabled-plugins") || "[]"); } catch (e) { return []; }
+  }
+  function setPluginEnabled(name, on){
+    var list = enabledPlugins().filter(function(n){ return n !== name; });
+    if (on) list.push(name);
+    try { localStorage.setItem("metaforge-enabled-plugins", JSON.stringify(list)); } catch (e) {}
+  }
+  async function scanFolderPlugins(){
+    var status = document.getElementById("pluginFolderStatus");
+    var registry = document.getElementById("pluginRegistry");
+    if (!touchdownDir) { if (status) status.textContent = "Connect a touch-down folder first (Settings > Your folder)."; return []; }
+    var found = [];
+    try {
+      var pluginsDir = await touchdownDir.getDirectoryHandle("plugins");
+      for await (var entry of pluginsDir.values()) {
+        if (entry.kind !== "directory") continue;
+        try {
+          var mf = await (await entry.getFileHandle("metaforge.json")).getFile();
+          var contract = JSON.parse(await mf.text());
+          if (contract.type !== "metaforge-backend") continue;
+          var panelName = contract.panel || "panel.html";
+          var panelFile = await (await entry.getFileHandle(panelName)).getFile();
+          found.push({ name: entry.name, contract: contract, panelHtml: await panelFile.text() });
+        } catch (e) { /* not a valid plugin folder: skipped, not guessed */ }
+      }
+    } catch (e) {
+      if (status) status.textContent = "No plugins/ folder in " + touchdownDir.name + " yet.";
+      return [];
+    }
+    if (registry) {
+      registry.innerHTML = "";
+      found.forEach(function(plug){
+        var row = document.createElement("p");
+        var label = document.createElement("span");
+        label.textContent = plug.name + " — permissions: " + ((plug.contract.permissions || []).join(", ") || "none declared") +
+          ", network: " + (plug.contract.network || "undeclared") + " ";
+        var btn = document.createElement("button");
+        btn.className = "ghost"; btn.type = "button";
+        var isOn = enabledPlugins().indexOf(plug.name) >= 0;
+        btn.textContent = isOn ? "Enabled — load panel" : "Enable + load panel";
+        btn.addEventListener("click", function(){
+          setPluginEnabled(plug.name, true);
+          loadPanelPlugin(plug.name, plug.panelHtml);
+          btn.textContent = "Enabled — load panel";
+        });
+        row.appendChild(label); row.appendChild(btn);
+        registry.appendChild(row);
+      });
+    }
+    if (status) status.textContent = found.length + " valid plugin(s) found. Invalid folders skipped.";
+    return found;
+  }
+  (function initFolderPlugins(){
+    var btn = document.getElementById("pluginFolderBtn");
+    if (btn) btn.addEventListener("click", function(){ scanFolderPlugins(); });
+  })();
   // --- Level 5: keep the brief fresh. An hourly timer refreshes the
   // brief while this tab is open. True away-work belongs to the harness.
   function startAwayTimer(){
@@ -2263,6 +2327,9 @@
       else biggerModelChoice = { kind: brain };
       remember = true; saveState();
       logWork("Brain choice at onboarding: " + brain + ".");
+      if (brain === "local" && choiceLocalEl) { choiceLocalEl.checked = true; updateBiggerModelChoice(); say("Your own server it is. When you reach the bigger-model tile, paste its address and connect — I will prove it with a real reply.", "bot"); }
+      if (brain === "cloud" && choiceCloudEl) { choiceCloudEl.checked = true; updateBiggerModelChoice(); say("Free cloud it is. When you reach the bigger-model tile, connect and I will prove it with a real reply. Add your own key any time in Settings > API Keys.", "bot"); }
+      if (brain === "tiny") say("Tiny and private. I run entirely in this file until you say otherwise.", "bot");
       hideSetupChips();
       setupState = null;
       revealFullUI();
