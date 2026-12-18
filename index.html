@@ -2537,7 +2537,8 @@
       try {
         var headers = { "Content-Type": "application/json" };
         if (biggerModel.apiKey) headers["Authorization"] = "Bearer " + biggerModel.apiKey;
-        var res = await fetchWithTimeout(biggerModel.baseUrl + "/chat/completions", {
+        var chatUrl = /pollinations\.ai/.test(biggerModel.baseUrl) ? biggerModel.baseUrl : biggerModel.baseUrl + "/chat/completions";
+        var res = await fetchWithTimeout(chatUrl, {
           method: "POST",
           headers: headers,
           body: JSON.stringify({ model: biggerModel.modelId, messages: bigMessages, max_tokens: maxT, temperature: temp })
@@ -2547,8 +2548,8 @@
           var t = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
           if (t) return t.trim();
         }
-        if ((res.status === 402 || res.status === 429) && biggerModelChoice && biggerModelChoice.kind === "cloud" && biggerModelChoice.provider === "pollinations") {
-          markBiggerModelDown("free limit reached — add your own key in Settings > API Keys");
+        if ((res.status === 400 || res.status === 402 || res.status === 429) && biggerModelChoice && biggerModelChoice.kind === "cloud" && biggerModelChoice.provider === "pollinations") {
+          markBiggerModelDown("free cloud limit (about 1 reply per 45s) — wait a bit, or add your own key in Settings > API Keys");
         } else {
           markBiggerModelDown("the bigger model answered " + (res ? res.status : "nothing"));
         }
