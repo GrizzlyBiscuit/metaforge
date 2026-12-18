@@ -313,7 +313,9 @@
           <button class="settingsSubTab" data-subtab="plugins" type="button">Plugins</button>
           <button class="settingsSubTab" data-subtab="memory" type="button">Memory</button>
           <button class="settingsSubTab" data-subtab="health" type="button">Health</button>
+          <button class="settingsSubTab" data-subtab="models" type="button">Local models</button>
           <button class="settingsSubTab" data-subtab="gitea" type="button">Gitea</button>
+          <button class="settingsSubTab" data-subtab="next" type="button">What next</button>
           <button class="settingsSubTab" data-subtab="about" type="button">About</button>
         </div>
         <div id="settingsKeys">
@@ -371,6 +373,38 @@
           <p><button id="improveBtn" class="ghost" type="button">Propose improvements</button></p>
           <div id="improveResults"></div>
         </div>
+        <div id="settingsModels" hidden>
+<p class="roadmap-sub">Local models, open weights, direct from source. Pick a server, pull a model, point Metaforge at its OpenAI-compatible URL. Docker runs any of these isolated.</p>
+<h3>Servers</h3>
+<ul>
+<li><a href="https://ollama.com/download">Ollama</a> — easiest, <code>http://localhost:11434/v1</code></li>
+<li><a href="https://lmstudio.ai/download">LM Studio</a> — GUI, <code>http://localhost:1234/v1</code></li>
+<li><a href="https://github.com/ggml-org/llama.cpp/releases">llama.cpp</a> — fastest GGUF, <code>http://localhost:8080/v1</code></li>
+<li><a href="https://jan.ai/download">Jan</a> — desktop app, local API</li>
+<li><a href="https://www.nomic.ai/gpt4all">GPT4All</a> — simple desktop</li>
+<li><a href="https://github.com/LostRuins/koboldcpp/releases">KoboldCpp</a> — single binary</li>
+<li><a href="https://docs.vllm.ai/en/latest/getting_started/installation.html">vLLM</a> — GPU serving</li>
+<li><a href="https://localai.io/basics/getting_started/">LocalAI</a> — Docker-first</li>
+<li><a href="https://www.docker.com/products/docker-desktop/">Docker</a> — run Ollama/LocalAI/vLLM containers, same URLs</li>
+</ul>
+<h3>Models by best server</h3>
+<p><strong>Ollama / LM Studio (easy):</strong>
+<a href="https://huggingface.co/Qwen/Qwen3-8B">Qwen3-8B</a> ·
+<a href="https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct">Llama-3.1-8B</a> ·
+<a href="https://huggingface.co/google/gemma-3-12b-it">Gemma-3-12B</a> ·
+<a href="https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.3">Mistral-7B</a> ·
+<a href="https://huggingface.co/microsoft/phi-4">Phi-4</a></p>
+<p><strong>llama.cpp / KoboldCpp (GGUF speed):</strong>
+<a href="https://huggingface.co/Qwen/Qwen3-30B-A3B-GGUF">Qwen3-30B-A3B GGUF</a> ·
+<a href="https://huggingface.co/bartowski/Llama-3.1-8B-Instruct-GGUF">Llama-3.1 GGUF</a> ·
+<a href="https://huggingface.co/bartowski/google_gemma-3-12b-it-GGUF">Gemma-3 GGUF</a></p>
+<p><strong>vLLM / LocalAI / Docker (serving):</strong>
+<a href="https://huggingface.co/Qwen/Qwen3-32B">Qwen3-32B</a> ·
+<a href="https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-32B">DeepSeek-R1-Distill-32B</a> ·
+<a href="https://huggingface.co/meta-llama/Llama-3.3-70B-Instruct">Llama-3.3-70B</a></p>
+<p class="hint">CORS wall from a local file? Run <code>metaforge serve</code> — it proxies /v1 same-origin. Or set your server to allow browser origins (Ollama: OLLAMA_ORIGINS=*).</p>
+</div>
+
         <div id="settingsGitea" hidden>
           <p class="roadmap-sub">Phase 4 home: your own Gitea instance is where plugins and state get versioned — required, not optional, so nothing lives only in a browser. Point Metaforge at it; it checks the instance and lists your repos. Token stays in this browser, never in state or files.</p>
           <p><input id="giteaUrl" type="text" placeholder="http://localhost:3000" autocomplete="off" style="width:100%;margin:8px 0"></p>
@@ -378,6 +412,37 @@
           <p><button id="giteaCheckBtn" class="ghost" type="button">Check instance</button> <span id="giteaStatus" class="hint"></span></p>
           <div id="giteaRepos"></div>
         </div>
+        <div id="settingsNext" hidden>
+<p class="roadmap-sub">You have your own harness. What next? Common paths, pick any order:</p>
+<ul>
+<li><strong>Docker migration</strong> — wrap model server + Gitea + serve in compose; same plain files mounted, migrate back anytime.</li>
+<li><strong>Use your Gitea home</strong> — already up since Phase 4; version plugins/state there, invite collaborators.</li>
+<li><strong>Daily brief</strong> — morning summary from your files.</li>
+<li><strong>Plugins</strong> — classify, convert, sandbox-prove community tools.</li>
+<li><strong>Second device</strong> — same folder via sync/tailnet, phone as remote.</li>
+<li><strong>Backup</strong> — copy touch-down folder; that's the whole backup.</li>
+<li><strong>Bigger brain</strong> — local model catalog in Settings &gt; Local models.</li>
+<li><strong>Share a skill</strong> — publish instructions, not data.</li>
+</ul>
+<p><strong>Fun starter pack</strong></p>
+<p><button id="funGameNight" class="ghost" type="button">Game night picker</button>
+<button id="funMemory" class="ghost" type="button">Memory time machine</button>
+<button id="funBrief" class="ghost" type="button">Brief as newspaper</button>
+<button id="funArena" class="ghost" type="button">Model arena prompt</button></p>
+<div id="funOut"></div>
+<p><strong>Recommended repos to classify/convert</strong> — paste any into Settings &gt; Plugins:</p><ul>
+<li><strong>Excalidraw</strong> — sketch ideas/diagrams on a whiteboard panel.</li>
+<li><strong>Ollama</strong> — run local models easily; Metaforge brain.</li>
+<li><strong>Open WebUI</strong> — polished chat front-end for local models.</li>
+<li><strong>AnythingLLM</strong> — chat with your documents, cited.</li>
+<li><strong>Home Assistant</strong> — control lights/devices; separate install + skill.</li>
+<li><strong>Paperless-ngx</strong> — scan/archive/search paper documents.</li>
+<li><strong>Immich</strong> — self-hosted photo library, phone backup.</li>
+<li><strong>llama.cpp</strong> — fastest GGUF engine for local models.</li>
+<li><strong>REA</strong> — reverse-engineer binaries/protocols with agent tools.</li>
+<li><strong>GrizzlyBiscuit/skills</strong> — verified agent skills collection; drop skills into your harness.</li>
+</ul>
+</div>
         <div id="settingsAbout" hidden>
           <p class="roadmap-sub">Metaforge — a single file that grows into a harness: the front door of your whole home lab. Local first — nothing leaves this browser unless you choose a bigger model. No account, no subscription. MIT licensed. <a href="https://github.com/GrizzlyBiscuit/metaforge">Metaforge on GitHub</a>.</p>
         </div>
@@ -1965,6 +2030,10 @@
     if (keys) keys.hidden = name !== "keys";
     if (about) about.hidden = name !== "about";
     if (folder) folder.hidden = name !== "folder";
+    var nextEl = document.getElementById("settingsNext");
+    if (nextEl) nextEl.hidden = name !== "next";
+    var models = document.getElementById("settingsModels");
+    if (models) models.hidden = name !== "models";
     var plugins = document.getElementById("settingsPlugins");
     if (plugins) plugins.hidden = name !== "plugins";
     var memory = document.getElementById("settingsMemory");
@@ -4759,6 +4828,19 @@
   });
 
   window.metaforge={version:1,smoke:function(){var b=document.getElementById('smokeBtn');if(b)b.click();return (document.getElementById('smokeStatus')||{}).textContent;},folderStatus:function(){return (document.getElementById('folderStatus')||{}).textContent;}};
+
+  var funOut=document.getElementById("funOut");
+  function funSay(t){ if(funOut) funOut.innerHTML="<p>"+t+"</p>"; }
+  var fg=document.getElementById("funGameNight"); if(fg)fg.addEventListener("click",function(){var g=["co-op boss run","card game tournament","retro randomizer","board game + snacks","speedrun race"];funSay("Tonight: <strong>"+g[Math.floor(Math.random()*g.length)]+"</strong>. Loser does dishes.");});
+  var fm=document.getElementById("funMemory"); if(fm)fm.addEventListener("click",function(){funSay("Ask in chat: <em>What did past-me care about most, cited from my files?</em> Memory recall answers with sources.");});
+  var fb=document.getElementById("funBrief"); if(fb)fb.addEventListener("click",function(){funSay("<strong>THE DAILY HARNESS</strong> — your brief, newspaper style. Ask for a morning brief and it joins the roadmap.");});
+  var fa=document.getElementById("funArena"); if(fa)fa.addEventListener("click",function(){funSay("Arena: same prompt to tiny model, free cloud, and your local server. Pick winner, log it in worklog.");});
+
+  // Owed improvements Dec 18: crash persistence, Pollinations retry, a11y labels.
+  setInterval(function(){ try{ if(typeof saveState==="function") saveState(); }catch(e){} }, 5000);
+  document.querySelectorAll("input,select,textarea,button").forEach(function(el){
+    if(!el.getAttribute("aria-label") && el.id) el.setAttribute("aria-label", el.id.replace(/([A-Z])/g," $1"));
+  });
 </script>
 </body>
 </html>
