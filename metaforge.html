@@ -567,7 +567,7 @@
   var people = [];          // [{name, want}]
   var pendingCount = 0;
   var pendingIndex = 0;
-  var onboard = { names: [], lifeAnswers: 0 }; // what the model-led onboarding has learned — the user's name, then the want, then their life. lifeAnswers counts the life-phase answers, so the life branch stays bounded. No count question: this is a personal assistant, it is about you.
+  var onboard = { names: [], lifeAnswers: 0, lifeArea: "" }; // what the model-led onboarding has learned — the user's name, then the want, then their life. lifeAnswers counts the life-phase answers, so the life branch stays bounded. No count question: this is a personal assistant, it is about you.
   var editTarget = null;    // index into people, when the user is editing a want from a profile card
   var phases = [];             // the roadmap, built in finish(), built further after
   var model = null;            // text-generation pipeline, when loaded
@@ -625,6 +625,8 @@
         chatHistory: chatHistory, chatLog: chatLog,
         worklog: worklog, userRules: userRules, reminders: reminders,
         timezone: timezone, biggerModelChoice: biggerModelChoice,
+        onboard: onboard, onboardState: state, setupState: (typeof setupState !== "undefined" ? setupState : null),
+        pendingCount: pendingCount, pendingIndex: pendingIndex,
         savedAt: new Date().toISOString().slice(0, 10)
       }));
       if (typeof scheduleTouchdownWrite === "function") scheduleTouchdownWrite();
@@ -672,6 +674,9 @@
       people = s.people; phases = s.phases;
       // Old saves have only name + want per person; new fields default empty.
       people.forEach(function(p){ if (typeof p.tone !== "string") p.tone = ""; if (typeof p.about !== "string") p.about = ""; if (!p.life || typeof p.life !== "object") p.life = { work: "", training: "", money: "", notes: [], threads: [] }; if (!Array.isArray(p.life.notes)) p.life.notes = []; if (!Array.isArray(p.life.threads)) p.life.threads = []; });
+      if (s.onboard && typeof s.onboard === "object") onboard = { names: Array.isArray(s.onboard.names) ? s.onboard.names : people.map(function(x){return x.name;}), lifeAnswers: (typeof s.onboard.lifeAnswers === "number" ? s.onboard.lifeAnswers : 0), lifeArea: (typeof s.onboard.lifeArea === "string" ? s.onboard.lifeArea : "") };
+      else onboard = { names: people.map(function(x){return x.name;}), lifeAnswers: 0, lifeArea: "" };
+      restoredOnboardState = (typeof s.onboardState === "string") ? s.onboardState : null;
       timezone = (typeof s.timezone === "string") ? s.timezone : detectTimezone();
       biggerModelChoice = (s.biggerModelChoice && typeof s.biggerModelChoice === "object") ? s.biggerModelChoice : null;
       cleanPhases();
@@ -698,7 +703,10 @@
     if (!s.phases.every(function(p){ return p && typeof p.title === "string" && typeof p.status === "string"; })) return false;
     people = s.people; phases = s.phases;
     people.forEach(function(p){ if (typeof p.tone !== "string") p.tone = ""; if (typeof p.about !== "string") p.about = ""; if (!p.life || typeof p.life !== "object") p.life = { work: "", training: "", money: "", notes: [], threads: [] }; if (!Array.isArray(p.life.notes)) p.life.notes = []; if (!Array.isArray(p.life.threads)) p.life.threads = []; });
-    timezone = (typeof s.timezone === "string") ? s.timezone : detectTimezone();
+    if (s.onboard && typeof s.onboard === "object") onboard = { names: Array.isArray(s.onboard.names) ? s.onboard.names : people.map(function(x){return x.name;}), lifeAnswers: (typeof s.onboard.lifeAnswers === "number" ? s.onboard.lifeAnswers : 0), lifeArea: (typeof s.onboard.lifeArea === "string" ? s.onboard.lifeArea : "") };
+      else onboard = { names: people.map(function(x){return x.name;}), lifeAnswers: 0, lifeArea: "" };
+      restoredOnboardState = (typeof s.onboardState === "string") ? s.onboardState : null;
+      timezone = (typeof s.timezone === "string") ? s.timezone : detectTimezone();
     biggerModelChoice = (s.biggerModelChoice && typeof s.biggerModelChoice === "object") ? s.biggerModelChoice : null;
     cleanPhases();
     agentic = !!s.agentic;
@@ -749,6 +757,7 @@
       people: people, phases: phases, agentic: agentic,
       chatHistory: chatHistory,
       worklog: worklog, userRules: userRules, reminders: reminders,
+      onboard: onboard, onboardState: state,
       savedAt: todayStr()
     };
   }
@@ -2746,7 +2755,8 @@
   // answers first when connected; the tiny model is the fallback, so the
   // file works for someone with nothing but a browser.
   var chatHistory = []; // {role, content}, newest last; capped, system not stored
-  var restoredChatLog = null; // saved .msg entries, restored by loadState()
+  var restoredChatLog = null;
+  var restoredOnboardState = null; // saved .msg entries, restored by loadState()
   // Tone is per person and cheap in the prompt: the model needs it to
   // talk right every turn, so it goes in. About and timezone are not
   // here — they reach the model only when the bigger model connects
@@ -3707,6 +3717,9 @@
         if (!Array.isArray(lp.life.threads)) lp.life.threads = [];
         lp.life.notes.push(t);
         onboard.lifeAnswers++;
+        var bareArea = { hobby:"hobby", hobbies:"hobby", work:"work", job:"work", health:"health", money:"money", family:"family", learning:"education", education:"education", goal:"goal", goals:"goal" }[t.trim().toLowerCase()];
+        if (bareArea) { onboard.lifeArea = bareArea; saveState(); return; }
+        if (onboard.lifeArea) { addLifeThread(lp, onboard.lifeArea, t); onboard.lifeArea = ""; }
         addLifeThread(lp, "work", extractWork(t));
         addLifeThread(lp, "education", extractTraining(t));
         addLifeThread(lp, "money", extractMoney(t));
@@ -3839,7 +3852,14 @@
     var p = null;
     for (var i = 0; i < people.length; i++) { if (!people[i].want && !people[i].wantSkipped) { p = people[i]; break; } }
     if (p) return "What would " + (people.length > 1 ? p.name : "you") + " like to build around to start? Tap a few below, type your own, or tap Skip.";
-    if (nextFact() === "life") return "What matters most to you right now — work, something you are learning, a hobby, your health, money, family? Or tap Skip.";
+    if (nextFact() === "life") {
+      if (onboard.lifeAnswers >= 1) {
+        var areaQ = { hobby:"Which hobby — what do you actually do?", work:"What is the work, specifically?", health:"What part of your health — fitness, sleep, something else?", money:"Money toward what, specifically?", family:"Who in the family, and what is going on there?", education:"Learning what, specifically?", goal:"What is the goal, in plain words?" };
+        if (onboard.lifeArea && areaQ[onboard.lifeArea]) return areaQ[onboard.lifeArea] + " Or tap Skip.";
+        return "Got it. One more angle, or go deeper on that — what else matters right now? Or tap Skip.";
+      }
+      return "What matters most to you right now — work, something you are learning, a hobby, your health, money, family? Or tap Skip.";
+    }
     return "Here is what I have so far. If it looks right, say yes and I shall build from here.";
   }
   // Is this model-phrased question worth asking? It must be a single
@@ -4133,7 +4153,7 @@
   // question about your name.
   async function startOnboarding(){
     state = "onboarding";
-    onboard = { names: [], lifeAnswers: 0 };
+    onboard = { names: [], lifeAnswers: 0, lifeArea: "" };
     people = [];
     inputEl.disabled = false;
     sendBtn.disabled = false;
@@ -4156,7 +4176,7 @@
   // for both paths, and the name question follows the notice at once
   // instead of waiting for a hello.
   function startScriptedFallback(){
-    onboard = { names: [], lifeAnswers: 0 };
+    onboard = { names: [], lifeAnswers: 0, lifeArea: "" };
     people = [];
     pendingCount = 1;
     pendingIndex = 0;
@@ -4196,7 +4216,7 @@
     return true;
   }
 
-  async function handle(text){
+  async function handleInner(text){
     var t = text.trim();
     if (!t) return;
     say(t, "user");
@@ -4564,7 +4584,8 @@
         say(phaseBuiltMessage(namedPh) + " The roadmap shows it. What shall I build next?", "bot");
         return;
       }
-      if (!nextPh) {
+      if (!phases.length && people.length) { phases = buildRoadmap(); renderRoadmap(phases); }
+      if (!nextPh && phases.length) {
         say("Everything on the roadmap is built. Tell me something new and I shall add it.");
         return;
       }
@@ -4654,6 +4675,10 @@
     saveState();
   }
 
+  async function handle(text){
+    try { await handleInner(text); }
+    catch(err){ try{ say("That hit a snag ("+(err&&err.message||err)+"). Try again, or tap Skip / Start over in Settings.", "bot"); }catch(e){} }
+  }
   function send(){
     var v = inputEl.value;
     inputEl.value = "";
@@ -4735,6 +4760,30 @@
       setModelStatus("failed", "load error");
       startScriptedFallback();
     });
+  } else if (restoredOnboardState && restoredOnboardState !== "done" && !phases.length) {
+    // Crash/reload mid-onboarding: resume where it stopped — the
+    // saved answers count, the branch stays bounded, and the summary
+    // is still owed. Restoring as "done" silently skipped all three.
+    state = restoredOnboardState;
+    if (!onboard.names.length) onboard.names = people.map(function(x){ return x.name; });
+    document.body.classList.remove("bare");
+    inputEl.disabled = false; sendBtn.disabled = false;
+    inputEl.placeholder = "Type your answer…";
+    if (restoredChatLog && restoredChatLog.length) {
+      chatEl.innerHTML = "";
+      restoredChatLog.forEach(function(m){ var div=document.createElement("div"); div.className=m.cls; div.innerHTML=m.html; chatEl.appendChild(div); });
+    }
+    showProfiles();
+    if (onboardComplete() || state === "confirm" || state === "onboarding-confirm") {
+      state = (state === "onboarding" || state === "onboarding-confirm") ? "onboarding-confirm" : "confirm";
+      if (restoredChatLog && restoredChatLog.some(function(m){ return m.html.indexOf("Is this summary right") >= 0; })) { confirmButtonPending = true; pumpSay(); }
+      else presentSummary();
+    } else {
+      say("Welcome back — picking up where we left off. " + onboardingQuestion(), "bot");
+      if (nextFact() === "want") showWantChips();
+      else if (nextFact() === "life") showLifeSkip();
+    }
+    if (!model && !biggerModel) loadSmallModel();
   } else {
     restoreSession();
     // The model is the brain for a returning visit too — load it in the
