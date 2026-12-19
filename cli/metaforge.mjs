@@ -5,6 +5,10 @@ import { join, dirname, basename, resolve } from "path";
 const [cmd, ...args] = process.argv.slice(2);
 const home = args[0] || "./metaforge-home";
 const files = ["agent.md","memories.md","user.md","rules.md","worklog.md"];
+// Cred param names, defined before the early touchdown/smoke/classify/
+// memory dispatch — classify calls credInUrl there, and a const defined
+// with the adopt code below was still in its TDZ (classify always threw).
+const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|key|(?:access|refresh|id|auth|private)?[-_.+ ]?token|auth|authorization|bearer|session(?:[-_.+ ]?id)?|cookie|(?:private|secret|access|auth)[-_.+ ]?key|credentials?|password|passwd|pwd|passphrase|secret|(?:client|api)[-_.+ ]?secret|signature|sig|x-amz-signature";
 // Home trust: a planted symlink in the touch-down folder must not turn
 // brief/config/remind/watch into writes outside the home, or memory/
 // chat//api/files into reads of outside files. Core home files are
@@ -868,21 +872,35 @@ function lockPath(dir){return join(dir,"plugins.lock");}
 // after the first-@ strip; and a backslash authority (https:\\user:pw@)
 // is a URL to browsers but matched no // regex. Userinfo now runs to
 // the LAST @ in the authority and backslash authorities normalize.
-const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|key|(?:access|refresh|id|auth|private)?[-_.+ ]?token|auth|authorization|bearer|session(?:[-_.+ ]?id)?|cookie|(?:private|secret|access|auth)[-_.+ ]?key|credentials?|password|passwd|pwd|passphrase|secret|(?:client|api)[-_.+ ]?secret|signature|sig|x-amz-signature";
 function normAuthority(s){return String(s||"").replace(/^([A-Za-z][A-Za-z0-9+.-]*:)?[\\/]{2}/,"$1//");}
+// Cred-encoded trust: an encoded separator (token%3DSECRET, x-api-key%3A…)
+// or a double-encoded name (%2561ccess_token) decoded once still was not
+// a cred name and echoed whole; a path segment (/token/SECRET/v1,
+// /api_key=SECRET/, #access_token/SECRET) carried the secret outside the
+// query entirely. Names decode until stable (bounded), any slash segment
+// of a separator-less part counts, and path segments naming a cred drop
+// with their value segment.
 function credParam(name){
-  let n=String(name||""); try{n=decodeURIComponent(n);}catch{}
-  n=n.trim().split("?").pop().replace(/^\/+/,"");
-  return new RegExp("^(?:"+CRED_PARAM+")$","i").test(n);
+  let n=String(name||"");
+  for(let i=0;i<3;i++){try{const d=decodeURIComponent(n);if(d===n)break;n=d;}catch{break;}}
+  n=n.trim().split("?").pop();
+  const re=new RegExp("^(?:"+CRED_PARAM+")$","i");
+  return n.split("/").some(seg=>re.test(seg.trim().split(/[=:]/)[0].trim()));
 }
 function stripCredParams(url){
   const s=String(url||"");
   const cleanPart=part=>part.split(/[&;]/).filter(kv=>kv&&!credParam(kv.split("=")[0])).join("&");
   const [beforeHash,...hashParts]=s.split("#");
   const [base,...queryParts]=beforeHash.split("?");
+  const segs=base.split("/"),kept=[];
+  for(let i=0;i<segs.length;i++){
+    if(credParam(segs[i])&&/[=:]/.test(segs[i]))continue;
+    if(credParam(segs[i])&&i+1<segs.length&&segs[i+1]){i++;continue;}
+    kept.push(segs[i]);
+  }
   const query=queryParts.length?cleanPart(queryParts.join("?")):"";
   const frag=hashParts.length?cleanPart(hashParts.join("#")):"";
-  return base+(query?"?"+query:"")+(frag?"#"+frag:"");
+  return kept.join("/")+(query?"?"+query:"")+(frag?"#"+frag:"");
 }
 function credInUrl(url){
   const s=normAuthority(url);
@@ -893,7 +911,8 @@ function credInUrl(url){
 }
 function scrubCreds(t){return String(t??"")
   .replace(/((?:[A-Za-z][A-Za-z0-9+.-]*:)?[\\\/]{2})[^/?#\s]*@/g,"$1")
-  .replace(new RegExp("([?&#;]\\/?(?:"+CRED_PARAM+")=)[^&;\\s#]*","gi"),"$1");}
+  .replace(new RegExp("([?&#;]\\/?(?:"+CRED_PARAM+")(?:=|%3d|%3a|:))[^&;\\s#]*","gi"),"$1")
+  .replace(new RegExp("(/)(?:"+CRED_PARAM+")/[^/\\s?#]+","gi"),"$1");}
 function stripCredUrl(url){
   return stripCredParams(normAuthority(url).replace(/^(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\/([^/?#]*)@/,
     (m,scheme,user)=>!scheme||["http","https"].includes(scheme.toLowerCase())
