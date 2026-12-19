@@ -851,13 +851,19 @@ function lockPath(dir){return join(dir,"plugins.lock");}
 // into the clone dirname). Credential-named query/fragment params are
 // stripped at load and refused at adopt/classify; benign params
 // (?api-version=) survive. Keys belong in the named env var.
+// Cred-param-variant trust: the first list missed the names providers
+// actually use — x-api-key / x-goog-api-key (header-style), refresh_token
+// and id_token (OAuth), session/session_id, bearer, private_key — and
+// the ;-separator some servers parse like &. All echoed through config
+// print/init, gate detail and lock list, and adopt accepted them.
+const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_]?key|key|(?:access|refresh|id|auth)?[-_]?token|auth|authorization|bearer|session(?:[-_]?id)?|cookie|private[-_]?key|credentials?|password|passwd|secret|client[-_]?secret|signature|sig|x-amz-signature";
 function credParam(name){
   let n=String(name||""); try{n=decodeURIComponent(n);}catch{}
-  return /^(api[-_]?key|key|token|access[-_]?token|auth|authorization|password|passwd|secret|client[-_]?secret|signature|sig|x-amz-signature)$/i.test(n);
+  return new RegExp("^(?:"+CRED_PARAM+")$","i").test(n);
 }
 function stripCredParams(url){
   const s=String(url||"");
-  const cleanPart=part=>part.split("&").filter(kv=>kv&&!credParam(kv.split("=")[0])).join("&");
+  const cleanPart=part=>part.split(/[&;]/).filter(kv=>kv&&!credParam(kv.split("=")[0])).join("&");
   const [beforeHash,...hashParts]=s.split("#");
   const [base,...queryParts]=beforeHash.split("?");
   const query=queryParts.length?cleanPart(queryParts.join("?")):"";
@@ -873,7 +879,7 @@ function credInUrl(url){
 }
 function scrubCreds(t){return String(t??"")
   .replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g,"$1")
-  .replace(/([?&#](?:api[-_]?key|key|token|access[-_]?token|auth|authorization|password|passwd|secret|client[-_]?secret|signature|sig|x-amz-signature)=)[^&\s#]*/gi,"$1");}
+  .replace(new RegExp("([?&#;](?:"+CRED_PARAM+")=)[^&;\\s#]*","gi"),"$1");}
 function stripCredUrl(url){
   return stripCredParams(String(url||"").replace(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/,
     (m,scheme,user)=>["http","https"].includes(scheme.toLowerCase())
