@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Metaforge CLI — touch-down, smoke, classify, memory from terminal. No browser picker needed.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync, renameSync, unlinkSync, openSync, fsyncSync, closeSync, chmodSync } from "fs";
-import { join, dirname, basename } from "path";
+import { join, dirname, basename, resolve } from "path";
 const [cmd, ...args] = process.argv.slice(2);
 const home = args[0] || "./metaforge-home";
 const files = ["agent.md","memories.md","user.md","rules.md","worklog.md"];
@@ -11,12 +11,29 @@ const files = ["agent.md","memories.md","user.md","rules.md","worklog.md"];
 // regular files: writes refuse a symlinked (or non-regular) target,
 // reads treat one as absent. Same rule manifests/panels already follow.
 function isSymlink(p){try{return lstatSync(p).isSymbolicLink();}catch{return false;}}
+// Hardlink trust: a hardlink is a symlink the lstat type cannot see —
+// nlink>1 means another name (possibly outside the home) shares the
+// inode, so reads leak that file and appends write through to it.
+// Core/plugin/app files must be single-link regular files, exactly as
+// they must not be symlinks; a hardlinked entry reads as absent and
+// writes refuse (rename would silently unlink, append would corrupt
+// the other name's file).
+const isHardlinked=st=>st.isFile()&&st.nlink>1;
 function assertHomeFile(dir,name){const p=join(dir,name);let st;try{st=lstatSync(p);}catch{return p;}
   if(st.isSymbolicLink())throw new Error("refused: "+name+" is a symlink — core home files must be regular files in the folder; replace the link with the real file");
+  if(isHardlinked(st))throw new Error("refused: "+name+" is a hardlink (nlink "+st.nlink+") — core home files must be single-link files in the folder; replace the link with a copy");
   if(!st.isFile())throw new Error("refused: "+name+" is not a regular file");
   return p;}
+// Home-size trust: core home files are proposer/plugin-adjacent writable,
+// so reads are bounded like manifests/panels — a giant memories.md/config/
+// reminders must not be slurped whole by memory/brief/gate or served whole
+// from /api/files, and an oversize state file is never silently overwritten
+// with defaults on the next save (save* refuse; shrink it by hand first).
+const HOME_MAX=5_000_000;
 function readHome(dir,name){try{const p=join(dir,name);const st=lstatSync(p);
-  if(st.isSymbolicLink()||!st.isFile())return "";return readFileSync(p,"utf8");}catch{return "";}}
+  if(st.isSymbolicLink()||!st.isFile()||isHardlinked(st)||st.size>HOME_MAX)return "";return readFileSync(p,"utf8");}catch{return "";}}
+function assertHomeNotOversize(dir,name){try{if(lstatSync(join(dir,name)).size>HOME_MAX)
+  throw new Error("refused: "+name+" is over "+HOME_MAX+" bytes — not overwritten; shrink or move it by hand first");}catch(e){if(e.message.startsWith("refused:"))throw e;}}
 // Atomic-write trust: state files are never truncated in place — a crash
 // or power loss mid-write would leave torn JSON the sanitizers read as
 // empty (config/reminders/lock silently reset), and a torn metaforge.html
@@ -30,8 +47,8 @@ function readHome(dir,name){try{const p=join(dir,name);const st=lstatSync(p);
 // tradeoff, and these are state files, not shared documents.
 function writeAtomic(path,data){
   let st=null; try{st=lstatSync(path);}catch{}
-  if(st&&(st.isSymbolicLink()||!st.isFile()))
-    throw new Error("refused: "+basename(path)+" is not a regular file (symlink refused)");
+  if(st&&(st.isSymbolicLink()||!st.isFile()||isHardlinked(st)))
+    throw new Error("refused: "+basename(path)+" is not a single-link regular file (symlink/hardlink refused)");
   if(st&&!(st.mode&0o200))
     throw new Error("refused: "+basename(path)+" is read-only — not overwritten");
   const dir=dirname(path);
@@ -44,8 +61,18 @@ function writeAtomic(path,data){
     try{const dfd=openSync(dir,"r"); try{fsyncSync(dfd);}finally{closeSync(dfd);}}catch{}
   }catch(e){ try{unlinkSync(tmp);}catch{} throw e; }
 }
+// Append trust: worklog.md/roadmap.md/log.jsonl are append targets, so
+// they carry the home size bound at append time too — a flooded file
+// (readHome already reads it as absent past HOME_MAX) must not keep
+// growing one watcher/reminder/approve line at a time. Callers that
+// mutate state before appending preflight with assertHomeNotOversize
+// so a refusal leaves the mutation unmade and retryable.
 function appendDurable(path,data){
   let st=null; try{st=lstatSync(path);}catch{}
+  if(st&&(st.isSymbolicLink()||!st.isFile()||isHardlinked(st)))
+    throw new Error("refused: "+basename(path)+" is not a single-link regular file (symlink/hardlink refused) — not appended");
+  if(st&&st.size>HOME_MAX)
+    throw new Error("refused: "+basename(path)+" is over "+HOME_MAX+" bytes — not appended; rotate or shrink it by hand first");
   if(st&&!(st.mode&0o200))
     throw new Error("refused: "+basename(path)+" is read-only — not appended");
   const fd=openSync(path,"a");
@@ -132,7 +159,14 @@ function homeDirOk(dir,...parts){let cur=dir;
     try{const st=lstatSync(cur);if(st.isSymbolicLink()||!st.isDirectory())return false;}catch{return false;}}
   return true;}
 function homeFileOk(dir,name){try{const st=lstatSync(join(dir,name));
-  return !st.isSymbolicLink()&&st.isFile();}catch{return false;}}
+  return !st.isSymbolicLink()&&st.isFile()&&!isHardlinked(st);}catch{return false;}}
+// Non-regular trust: metaforge.html/panel.html are home/plugin-controlled
+// entries — a directory or FIFO wearing that name must not brick the
+// servers at startup, crash a handler, or hang a sync read forever.
+// Only a regular file is ever read as app/panel; anything else reads as
+// absent (placeholder / no panel) while gate/smoke stay honest.
+function isRegularFile(p){try{const st=lstatSync(p);
+  return !st.isSymbolicLink()&&st.isFile()&&!isHardlinked(st);}catch{return false;}}
 // Size trust: plugin/adopted-repo files are attacker-adjacent (a cloned
 // repo, a dropped-in plugin folder), so manifests, panels, and improve
 // candidates are size-checked before any read — a giant SKILL.md or
@@ -142,8 +176,17 @@ function homeFileOk(dir,name){try{const st=lstatSync(join(dir,name));
 const MANIFEST_MAX=1_000_000,PANEL_MAX=5_000_000,CANDIDATE_MAX=5_000_000;
 function fileTooBig(path,max){try{return lstatSync(path).size>max;}catch{return false;}}
 function readBoundedText(path,max){ // null when oversize/unreadable
-  try{const st=lstatSync(path); if(st.isSymbolicLink()||!st.isFile()||st.size>max)return null;
+  try{const st=lstatSync(path); if(st.isSymbolicLink()||!st.isFile()||isHardlinked(st)||st.size>max)return null;
     return readFileSync(path,"utf8");}catch{return null;}}
+// Listing trust: adopted repos and plugin folders are attacker-adjacent,
+// so directory scans are capped WHILE scanning (streamed opendir), not
+// after readdirSync slurps every name — one flat flooded folder must not
+// allocate unbounded names or push past walkFiles' cap. Manifest names
+// are checked explicitly at the root so the cap can never hide the
+// classification evidence.
+function listNamesCapped(path,cap){const out=[];let d;try{d=opendirSync(path);}catch{return out;}
+  try{let e;while(out.length<cap&&(e=d.readSync())!==null)out.push(e.name);}catch{}
+  try{d.closeSync();}catch{} return out;}
 function sanePermissions(v){return Array.isArray(v)?
   v.filter(x=>typeof x==="string").slice(0,20).map(x=>cleanOut(oneLineHome(x),60)):[];}
 // Collection trust: lock/config/plugin collections are proposer/plugin-
@@ -170,11 +213,11 @@ function touchdownInner(dir){
   assertHomeDir(dir,"plugins");
   // A crashed atomic write leaves its temp behind; clean stale ones
   // (over an hour old — a fresh one may be a concurrent writer's).
-  try{for(const n of readdirSync(dir)){ if(!n.startsWith(".mf-tmp-"))continue;
+  try{for(const n of listNamesCapped(dir,5000)){ if(!n.startsWith(".mf-tmp-"))continue;
     try{const st=lstatSync(join(dir,n));
       if(st.isFile()&&!st.isSymbolicLink()&&Date.now()-st.mtimeMs>3600_000)
         unlinkSync(join(dir,n));}catch{} }}catch{}
-  for(const f of [...files,"metaforge-state.json","ui.json","metaforge.html"])assertHomeFile(dir,f);
+  for(const f of [...files,"metaforge-state.json","ui.json"])assertHomeFile(dir,f);
   const templates={
     "agent.md":"# Metaforge\n\nSingle file that grows into a harness. Local first.\n",
     "memories.md":"# Memories\n","user.md":"# User\n","rules.md":"# Rules\n\n- Local first.\n","worklog.md":"# Worklog\n"};
@@ -189,9 +232,12 @@ function touchdownInner(dir){
   // claim a complete touch-down the gate would fail.
   const app=join(dir,"metaforge.html");
   let appNote="metaforge.html (existing copy kept)";
-  if(!existsSync(app)){
+  if(isRegularFile(app)){}
+  else if(existsSync(app)||isSymlink(app))
+    appNote="metaforge.html NOT a single-link regular file (kept untouched — replace it with the real file; gate 1 will fail until then)";
+  else{
     const seed=new URL("../metaforge.html",import.meta.url).pathname;
-    if(existsSync(seed)){ writeAtomic(app,readFileSync(seed)); appNote="metaforge.html (copied from seed)"; }
+    if(isRegularFile(seed)&&!fileTooBig(seed,PANEL_MAX*2)){ writeAtomic(app,readFileSync(seed)); appNote="metaforge.html (copied from seed)"; }
     else appNote="metaforge.html MISSING (no seed beside CLI — place metaforge.html in the folder)";
   }
   console.log("touch-down complete:",dir,files.join(", "),"metaforge-state.json",appNote);
@@ -251,7 +297,7 @@ if(cmd==="touchdown")touchdown(home);
 else if(cmd==="smoke")smoke(home);
 else if(cmd==="classify")await classify(args[0]);
 else if(cmd==="memory")memory(home,args.slice(1).join(" "));
-}catch(e){console.error("ERROR:",e.message);process.exit(1);}
+}catch(e){console.error("ERROR:",cleanOut(e.message,1000));process.exit(1);}
 // serve: bridge local file to any browser (incl. restricted panels) over http, touch-down via API
 import { createServer } from "http";
 // Loopback bind is not a trust boundary: any website can simple-POST to
@@ -320,7 +366,7 @@ async function readBody(req,limit=1_000_000){
   });
 }
 if (cmd === "serve") {
-  const dir = home; let port; try{port=validPort(args[1]);}catch(e){console.error("ERROR:",e.message);process.exit(1);}
+  const dir = home; let port; try{port=validPort(args[1]);}catch(e){console.error("ERROR:",cleanOut(e.message,1000));process.exit(1);}
   touchdown(dir);
   hardenServer(createServer((req, res) => {
     if(!localTrust(req)){ res.writeHead(403,{"content-type":"text/plain",...secHeaders("text/plain")}); return res.end("forbidden: local only"); }
@@ -337,10 +383,12 @@ if (cmd === "serve") {
     if (path === "/api/smoke") { res.writeHead(200,{"content-type":"application/json",...secHeaders("application/json")});
       const ok = [...files,"metaforge-state.json"].every(f=>homeFileOk(dir,f));
       return res.end(JSON.stringify({ok, dir})); }
-    if (path === "/api/files") { res.writeHead(200,{"content-type":"application/json",...secHeaders("application/json")});
+    if (path === "/api/files") { const big=files.find(f=>fileTooBig(join(dir,f),HOME_MAX));
+      if(big)return sendJson(413,{error:big+" too large (>"+HOME_MAX+" bytes) — refused"});
+      res.writeHead(200,{"content-type":"application/json",...secHeaders("application/json")});
       return res.end(JSON.stringify(Object.fromEntries(files.map(f=>[f, readHome(dir,f)])))); }
     if(fileTooBig(join(dir,"metaforge.html"),PANEL_MAX*2)){ res.writeHead(413,{"content-type":"text/plain",...secHeaders("text/plain")}); return res.end("metaforge.html too large — refused"); }
-    const html = (existsSync(join(dir,"metaforge.html"))&&!isSymlink(join(dir,"metaforge.html"))) ? readFileSync(join(dir,"metaforge.html")) : "<h1>Metaforge home</h1><p>Place metaforge.html here, or use touchdown/smoke/memory via CLI.</p>";
+    const html = homeFileOk(dir,"metaforge.html") ? readFileSync(join(dir,"metaforge.html")) : "<h1>Metaforge home</h1><p>Place metaforge.html here, or use touchdown/smoke/memory via CLI.</p>";
     res.writeHead(200,{"content-type":"text/html",...secHeaders("text/html")}); res.end(html);
   })).listen(port, "127.0.0.1", () => console.log("Metaforge serving", dir, "at http://127.0.0.1:"+port,"(loopback only)"));
 }
@@ -348,7 +396,7 @@ if (cmd === "serve") {
 // so browser (file:// or https) talks same-origin, no CORS wall. Works Ollama,
 // LM Studio, llama.cpp, Swift/inferzero — anything OpenAI-compatible.
 // --- Harness runtime (Phase 2-6): router, watcher, brief, reminders, plugins, gitea, gated improvement ---
-import { watch as fsWatch, readdirSync, statSync } from "fs";
+import { watch as fsWatch, statSync, opendirSync } from "fs";
 import { createHash } from "crypto";
 function cfgPath(dir){return join(dir,"metaforge.json");}
 // Potato router: local first, then free-no-key, then keyed free tiers.
@@ -396,7 +444,7 @@ function loadCfg(dir){
     return merged;
   }catch{return def;}
 }
-function saveCfg(dir,c){writeHome(dir,"metaforge.json",JSON.stringify(c,null,2));}
+function saveCfg(dir,c){assertHomeNotOversize(dir,"metaforge.json");writeHome(dir,"metaforge.json",JSON.stringify(c,null,2));}
 // Egress trust: metaforge.json pairs any apiKeyEnv with any baseUrl, so a
 // tampered config would send a provider key to an attacker host. The
 // credential decides the destination: known provider keys are pinned to
@@ -450,7 +498,15 @@ async function tryEndpoint(ep,messages,timeoutMs=15000,isLocal=false){
   const model=await resolveModel(ep,headers,timeoutMs);
   const r=await fetchBounded(url,{method:"POST",headers,body:JSON.stringify({model,messages,max_tokens:256})},timeoutMs);
   if(!r.ok)throw new Error("HTTP "+r.status+" "+cleanOut(r.text,200));
-  const d=JSON.parse(r.text); const t=sane(d?.choices?.[0]?.message?.content||"");
+  const d=JSON.parse(r.text);
+  // Reply trust: endpoint output is untrusted — strip control/escape
+  // sequences BEFORE the gibberish check (an OSC-laden legit reply was
+  // rejected by sane()'s bad-char ratio in CLI yet passed via /api/chat
+  // at a different length, and raw ESC reached the JSON), and cap the
+  // reply: max_tokens=256 is requested, but a hostile/broken endpoint
+  // can ignore it up to the 1MB fetch bound and flood terminal/browser.
+  const raw=typeof d?.choices?.[0]?.message?.content==="string"?d.choices[0].message.content:"";
+  const t=sane(cleanOut(raw,8000));
   if(!t)throw new Error("empty/gibberish reply");
   return t;
 }
@@ -494,7 +550,7 @@ function briefInner(dir,quiet){
   for(const s of [...new Set((c.brief?.sections||["focus"]).filter(x=>["focus","reminders","worklog","topics"].includes(x)))]){
     if(s==="focus"){lines.push("## Focus"); const u=read("user.md").split("\n").filter(l=>/^- /.test(l)).slice(0,10).map(l=>cleanOut(l)); lines.push(...(u.length?u:["- (no wants recorded in user.md)"]));}
     if(s==="reminders"){lines.push("## Reminders"); const soon=[...rems].sort((a,b)=>a.at<b.at?-1:1).slice(0,50);
-      lines.push(...(soon.length?soon.map(r=>"- "+oneLineHome(r.at)+" "+oneLineHome(r.text)):["- none pending"]));
+      lines.push(...(soon.length?soon.map(r=>"- "+cleanOut(oneLineHome(r.at),40)+" "+cleanOut(oneLineHome(r.text))):["- none pending"]));
       if(rems.length>soon.length)lines.push("- …and "+(rems.length-soon.length)+" more pending");}
     if(s==="worklog"){lines.push("## Recent work"); lines.push(...read("worklog.md").split("\n").filter(l=>l.trim()).slice(-8).map(l=>cleanOut(l)));}
     if(s==="topics"){lines.push("## Topics"); const topics=c.brief.topics||[]; lines.push(...topics.slice(0,50).map(t=>"- "+cleanOut(oneLineHome(t))));
@@ -506,6 +562,11 @@ function briefInner(dir,quiet){
 }
 function brief(dir,quiet){return withHomeLock(dir,()=>briefInner(dir,quiet));}
 function remPath(dir){return join(dir,"reminders.json");}
+// Escape trust (Dec 19): reminder text was the missed output surface —
+// oneLineHome strips newlines only, so OSC/ANSI in reminders.json reached
+// brief/brief.md, the scheduler console, and worklog raw; error messages
+// likewise reflected escape-laden names. Text is cleanOut-sanitized at
+// load and at add, and every ERROR/HTTP error body is cleaned centrally.
 // Reminder trust: reminders.json is proposer/plugin-adjacent writable, so
 // entries are sanitized, not trusted — fired:"false" must not suppress a
 // due reminder, newline text must not forge console/worklog lines, and a
@@ -516,14 +577,14 @@ function loadReminders(dir){try{const d=JSON.parse(readHome(dir,"reminders.json"
   for(const x of d.slice(0,1000)){
     if(!x||typeof x!=="object"||Array.isArray(x))continue;
     const at=typeof x.at==="string"?new Date(x.at):new Date(NaN);
-    const text=typeof x.text==="string"?oneLineHome(x.text).slice(0,500):"";
+    const text=typeof x.text==="string"?cleanOut(oneLineHome(x.text),500).slice(0,500):"";
     if(isNaN(at)||!text)continue;
     const id=typeof x.id==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(x.id)?x.id:"r"+out.length;
     if(seen.has(id))continue; seen.add(id);
     out.push({id,at:at.toISOString(),text,fired:x.fired===true});
   }
   return out;}catch{return[];}}
-function saveReminders(dir,r){writeHome(dir,"reminders.json",JSON.stringify(r,null,2));}
+function saveReminders(dir,r){assertHomeNotOversize(dir,"reminders.json");writeHome(dir,"reminders.json",JSON.stringify(r,null,2));}
 function parseWhen(s){
   const m=String(s||"").match(/^in\s+(\d+)(s|m|h|d)$/i);
   const max=Date.now()+10*365*864e5;
@@ -540,28 +601,28 @@ function pluginList(dir){
   // neither place is a ghost and can never be enabled.
   const c=loadCfg(dir); const out=[]; const seen=new Set();
   for(const e of loadLock(dir)){
-    const p=join(dir,"repos",e.name); let files=[];
+    const p=join(dir,"repos",e.name);
     const repoOk=homeDirOk(dir,"repos",e.name);
-    if(repoOk){try{files=readdirSync(p);}catch{}}
     seen.add(e.name);
     out.push({name:e.name,source:"adopted",verdict:e.verdict,sha:e.sha,enabled:!!e.enabled,
-      panel:repoOk&&files.includes("panel.html")&&!isSymlink(join(p,"panel.html")),permissions:sanePermissions(e.manifest?.permissions),network:e.manifest?.network===true});
+      panel:repoOk&&isRegularFile(join(p,"panel.html")),permissions:sanePermissions(e.manifest?.permissions),network:e.manifest?.network===true});
   }
   const base=join(dir,"plugins"); let names=[];
-  if(homeDirOk(dir,"plugins")){try{names=readdirSync(base);}catch{}}
+  if(homeDirOk(dir,"plugins"))names=listNamesCapped(base,2000);
   for(const n of names.sort().slice(0,500)){ if(seen.has(n))continue; const p=join(base,n); try{if(isSymlink(p)||!statSync(p).isDirectory())continue;}catch{continue;}
     let manifest=null,manifestOversize=false;
     try{const mp=join(p,"metaforge.json");
-      if(!lstatSync(mp).isSymbolicLink()){
+      if(isRegularFile(mp)){
         if(fileTooBig(mp,MANIFEST_MAX))manifestOversize=true;
         else manifest=JSON.parse(readFileSync(mp,"utf8"));}}catch{}
-    const files=[]; try{for(const f of readdirSync(p))files.push(f);}catch{}
+    const files=listNamesCapped(p,2000);
+    if(!files.includes("SKILL.md")&&isRegularFile(join(p,"SKILL.md")))files.push("SKILL.md");
     let verdict="unclear";
     if(manifestOversize)verdict="unclear";
     else if(manifest)verdict=["backend-plugin","skill","separate-install"].includes(manifest.type)?manifest.type:(manifest.type?"unclear":"backend-plugin");
     else if(files.includes("SKILL.md"))verdict="skill";
     else if(files.some(f=>/dockerfile|docker-compose|\.service/i.test(f)))verdict="separate-install";
-    out.push({name:n,source:"local",verdict,enabled:verdict==="backend-plugin"&&(c.plugins?.enabled||[]).includes(n),panel:files.includes("panel.html")&&!isSymlink(join(p,"panel.html")),permissions:sanePermissions(manifest?.permissions),network:manifest?.network===true});
+    out.push({name:n,source:"local",verdict,enabled:verdict==="backend-plugin"&&(c.plugins?.enabled||[]).includes(n),panel:isRegularFile(join(p,"panel.html")),permissions:sanePermissions(manifest?.permissions),network:manifest?.network===true});
   }
   return out;
 }
@@ -634,7 +695,7 @@ function loadProposals(dir){try{const d=JSON.parse(readHome(dir,"proposals.json"
     seen.add(x.id); out.push(rec);
   }
   return out;}catch{return[];}}
-function saveProposals(dir,list){writeHome(dir,"proposals.json",JSON.stringify(list,null,2));}
+function saveProposals(dir,list){assertHomeNotOversize(dir,"proposals.json");writeHome(dir,"proposals.json",JSON.stringify(list,null,2));}
 function proposalsInner(dir){
   const list=loadProposals(dir); // admission records are never overwritten
   const add=(title,reason)=>{if(!list.some(x=>x.title===title&&x.status==="proposed"))list.push({id:"p"+Date.now().toString(36)+randId()+list.length,title,reason,status:"proposed"});};
@@ -654,23 +715,35 @@ const improveTargets=[...files,"roadmap.md","brief.md"];
 // acts on (target allowlist, id shape, exact backup path) and refuses
 // symlinks, so a tampered record cannot write outside the home.
 function assertRegular(path,label){ let st; try{st=lstatSync(path);}catch{return;}
-  if(st.isSymbolicLink()||!st.isFile())throw new Error(label+" is not a regular file (symlink refused): "+path); }
+  if(st.isSymbolicLink()||!st.isFile()||isHardlinked(st))throw new Error(label+" is not a single-link regular file (symlink/hardlink refused): "+path); }
 function assertImproveTarget(dir,target){
   if(!improveTargets.includes(target))throw new Error("deny-first: target not improvable: "+target+" (allowed: "+improveTargets.join(", ")+")");
   assertRegular(join(dir,target),"improve target"); }
 const sha256=b=>createHash("sha256").update(b).digest("hex");
+// Log trust: improvements/log.jsonl is proposer-adjacent writable and
+// append-only, so it gets the home size bound too — a giant log must
+// not be slurped whole by the budget count or gate 6, must not zero
+// the admission budget, and is never appended to past the cap (rotate
+// or shrink it by hand). Preflighted before any proposal mutation, so
+// a refusal leaves proposals and targets untouched.
+function assertLogBounded(dir){
+  if(fileTooBig(join(dir,"improvements","log.jsonl"),HOME_MAX))
+    throw new Error("refused: improvements/log.jsonl is over "+HOME_MAX+" bytes — not read or appended; rotate or shrink it by hand first");}
 function improveLog(dir,ev){assertHomeDir(dir,"improvements");
   assertRegular(join(dir,"improvements","log.jsonl"),"improve log");
+  assertLogBounded(dir);
   appendDurable(join(dir,"improvements","log.jsonl"),JSON.stringify({at:new Date().toISOString(),...ev})+"\n");}
-function admittedToday(dir){if(!homeDirOk(dir,"improvements")||!homeFileOk(dir,join("improvements","log.jsonl")))return 0;
+function admittedToday(dir){assertLogBounded(dir);
+  if(!homeDirOk(dir,"improvements")||!homeFileOk(dir,join("improvements","log.jsonl")))return 0;
   // Per-line parse: one malformed log line must not zero the count and
   // bypass the daily admission budget.
   try{const today=new Date().toISOString().slice(0,10); let n=0;
-    for(const l of readFileSync(join(dir,"improvements","log.jsonl"),"utf8").split("\n")){
+    for(const l of readBoundedText(join(dir,"improvements","log.jsonl"),HOME_MAX).split("\n")){
       if(!l.trim())continue; let e; try{e=JSON.parse(l);}catch{continue;}
       if(e&&e.event==="admitted"&&typeof e.at==="string"&&e.at.slice(0,10)===today)n++;}
     return n;}catch{return 0;}}
 function improveProposeFileInner(dir,target,candidatePath,reason){
+  assertLogBounded(dir);
   assertImproveTarget(dir,target);
   if(!candidatePath)throw new Error("usage: improve <dir> propose-file <target> <candidatePath> [reason]");
   assertRegular(candidatePath,"candidate");
@@ -690,6 +763,7 @@ function improveProposeFileInner(dir,target,candidatePath,reason){
   console.log(JSON.stringify(rec,null,2)); return rec;
 }
 function improveDecideInner(dir,id,decision){
+  assertLogBounded(dir);
   const list=loadProposals(dir); const p=list.find(x=>x.id===id);
   if(!p)throw new Error("no proposal "+id);
   if(decision==="deny"){ if(p.status!=="proposed")throw new Error(id+" is "+p.status+", not proposed");
@@ -709,7 +783,8 @@ function improveDecideInner(dir,id,decision){
     console.log("rolled back",p.target,"to",p.baseHash.slice(0,12)); return; }
   // approve = gate admission
   if(p.status!=="proposed")throw new Error(id+" is "+p.status+", not proposed");
-  if(!p.target){p.status="approved";saveProposals(dir,list);
+  if(!p.target){assertHomeNotOversize(dir,"roadmap.md"); // preflight: refusal leaves proposal proposed
+    p.status="approved";saveProposals(dir,list);
     appendHome(dir,"roadmap.md",`\n- [approved] ${cleanOut(oneLineHome(p.title))} — ${cleanOut(oneLineHome(p.reason))}\n`);
     improveLog(dir,{event:"admitted",id,target:null}); console.log("approved -> roadmap.md only:",p.title); return;}
   if(!/^i[a-z0-9]+$/.test(id))throw new Error("bad proposal id: "+id);
@@ -770,7 +845,7 @@ function loadLock(dir){try{const d=JSON.parse(readHome(dir,"plugins.lock"));
       files:Number.isFinite(e.files)&&e.files>=0?Math.floor(e.files):0,
       adoptedAt:typeof e.adoptedAt==="string"?cleanOut(oneLineHome(e.adoptedAt),40):""}); }
   return out;}catch{return[];}}
-function saveLock(dir,list){writeHome(dir,"plugins.lock",JSON.stringify(list,null,2)+"\n");}
+function saveLock(dir,list){assertHomeNotOversize(dir,"plugins.lock");writeHome(dir,"plugins.lock",JSON.stringify(list,null,2)+"\n");}
 function repoName(url){
   const clean=url.replace(/\/+$/,"").replace(/\.git$/,"");
   const base=clean.split(/[\/:]/).filter(Boolean).pop()||"";
@@ -779,32 +854,35 @@ function repoName(url){
   return name;
 }
 function walkFiles(root,rel="",out=[],depth=0){
-  if(depth>4||out.length>2000)return out;
-  let entries=[]; try{entries=readdirSync(join(root,rel),{withFileTypes:true});}catch{return out;}
-  for(const e of entries){
+  if(depth>4||out.length>=2000)return out;
+  let d; try{d=opendirSync(join(root,rel));}catch{return out;}
+  try{let e;while(out.length<2000&&(e=d.readSync())!==null){
     if(e.name===".git"||e.name==="node_modules")continue;
     const r=rel?rel+"/"+e.name:e.name;
     if(e.isDirectory())walkFiles(root,r,out,depth+1); else out.push(r);
-  }
+  }}catch{} try{d.closeSync();}catch{}
   return out;
 }
 function readManifest(dest,all){
   const has=f=>all.some(x=>x.toLowerCase()===f.toLowerCase());
   const find=f=>all.find(x=>x.toLowerCase()===f.toLowerCase());
   const evidence=[]; let manifest=null, manifestFile=null;
-  const symlinked=f=>isSymlink(join(dest,find(f)));
+  const symlinked=f=>!isRegularFile(join(dest,find(f))); // symlink OR hardlink
   if(has("metaforge.json")){manifestFile=find("metaforge.json");evidence.push("metaforge.json present");
-    if(isSymlink(join(dest,manifestFile))){evidence.push("metaforge.json is a symlink — refused, manifest must be a real file in the repo");manifest={parseError:"symlinked manifest refused"};}
+    // Manifest-regular trust: this branch checked isSymlink only, unlike
+    // SKILL/package/pyproject — a FIFO metaforge.json hung adopt on a
+    // sync read and a hardlinked one classified from an outside file.
+    if(symlinked("metaforge.json")){evidence.push("metaforge.json is not a single-link regular file — refused, manifest must be a real file in the repo");manifest={parseError:"linked manifest refused"};}
     else if(fileTooBig(join(dest,manifestFile),MANIFEST_MAX)){evidence.push("metaforge.json too large (>"+MANIFEST_MAX+" bytes) — refused");manifest={parseError:"manifest too large"};}
     else try{manifest=JSON.parse(readFileSync(join(dest,manifestFile),"utf8"));}catch(e){manifest={parseError:e.message};}}
   else if(has("SKILL.md")){manifestFile=find("SKILL.md");evidence.push("SKILL.md present");
-    if(symlinked("SKILL.md")){evidence.push("SKILL.md is a symlink — refused");manifest={parseError:"symlinked manifest refused"};}
+    if(symlinked("SKILL.md")){evidence.push("SKILL.md is a symlink/hardlink — refused");manifest={parseError:"linked manifest refused"};}
     else if(fileTooBig(join(dest,manifestFile),MANIFEST_MAX)){evidence.push("SKILL.md too large (>"+MANIFEST_MAX+" bytes) — refused");manifest={parseError:"manifest too large"};}
     else{const text=readFileSync(join(dest,manifestFile),"utf8");
     const fm=text.match(/^---\n([\s\S]*?)\n---/);
     manifest={frontmatter:fm?cleanOut(fm[1].trim(),4000):"",title:cleanOut(oneLineHome((text.match(/^#\s+(.+)$/m)||[])[1]||""),200)};}}
   else if(has("package.json")){manifestFile=find("package.json");evidence.push("package.json present");
-    if(symlinked("package.json")){evidence.push("package.json is a symlink — refused");manifest={parseError:"symlinked manifest refused"};}
+    if(symlinked("package.json")){evidence.push("package.json is a symlink/hardlink — refused");manifest={parseError:"linked manifest refused"};}
     else if(fileTooBig(join(dest,manifestFile),MANIFEST_MAX)){evidence.push("package.json too large (>"+MANIFEST_MAX+" bytes) — refused");manifest={parseError:"manifest too large"};}
     else try{const d=JSON.parse(readFileSync(join(dest,manifestFile),"utf8"));
       manifest={name:cleanOut(oneLineHome(d.name||""),200),version:cleanOut(oneLineHome(d.version||""),100),bin:typeof d.bin==="string"?cleanOut(oneLineHome(d.bin),200):(d.bin?true:null),scripts:Object.keys(d.scripts||{}).slice(0,50).map(x=>cleanOut(oneLineHome(x),100))};
@@ -812,7 +890,7 @@ function readManifest(dest,all){
       if(d.scripts?.start)evidence.push("package.json start script (own process)");
     }catch(e){manifest={parseError:e.message};}}
   else if(has("pyproject.toml")){manifestFile=find("pyproject.toml");evidence.push("pyproject.toml present");
-    if(symlinked("pyproject.toml")){evidence.push("pyproject.toml is a symlink — refused");manifest={parseError:"symlinked manifest refused"};}
+    if(symlinked("pyproject.toml")){evidence.push("pyproject.toml is a symlink/hardlink — refused");manifest={parseError:"linked manifest refused"};}
     else if(fileTooBig(join(dest,manifestFile),MANIFEST_MAX)){evidence.push("pyproject.toml too large (>"+MANIFEST_MAX+" bytes) — refused");manifest={parseError:"manifest too large"};}
     else{const text=readFileSync(join(dest,manifestFile),"utf8");
     manifest={name:cleanOut(oneLineHome((text.match(/^name\s*=\s*"([^"]+)"/m)||[])[1]||""),200),
@@ -858,7 +936,9 @@ function adoptRepo(dir,url){
       {stdio:"inherit",env:{...process.env,GIT_TERMINAL_PROMPT:"0",GIT_ALLOW_PROTOCOL:"https:http:git:ssh:file"}});
   }
   const sha=execFileSync("git",["-C",dest,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
-  const all=walkFiles(dest);
+  const all=walkFiles(dest); const fileCount=all.length;
+  for(const f of ["metaforge.json","SKILL.md","package.json","pyproject.toml","Dockerfile","docker-compose.yml","docker-compose.yaml"])
+    if(!all.includes(f)&&existsSync(join(dest,f)))all.push(f);
   const {verdict,manifestFile,manifest,evidence}=readManifest(dest,all);
   // Enable was granted to a pinned SHA. A moved HEAD is unreviewed code:
   // re-adopt records the new pin but resets enabled until re-enabled.
@@ -873,7 +953,7 @@ function adoptRepo(dir,url){
     const e={name,url:cleanOut(oneLineHome(url),500),sha,verdict,enabled:drifted?false:(cur?!!cur.enabled:false),
       manifestFile,manifest:saneManifest(manifest),
       evidence:evidence.slice(0,10).map(x=>cleanOut(oneLineHome(x),120)),
-      files:all.length,adoptedAt:new Date().toISOString()};
+      files:fileCount,adoptedAt:new Date().toISOString()};
     if(drifted){const c=loadCfg(dir); if(c.plugins?.enabled?.includes(name)){c.plugins.enabled=c.plugins.enabled.filter(x=>x!==name); saveCfg(dir,c);}}
     const next=fresh.filter(x=>x.name!==name); next.push(e);
     next.sort((a,b)=>a.name.localeCompare(b.name)); saveLock(dir,next);
@@ -944,12 +1024,18 @@ function gate(dir,phase){
     // Native shell lives in the repo (app/), state lives in dir. Repo root
     // defaults to this CLI's parent-of-parent; override: gate <dir> 5 <repo>
     const repo=args[2]||new URL("../",import.meta.url).pathname;
-    const rd=f=>{try{return readFileSync(join(repo,f),"utf8");}catch{return "";}};
+    // Gate5-regular trust: gate 5 is a proof surface, so repo evidence
+    // follows the manifest/panel rule — only a single-link regular file,
+    // size-bounded, counts. A FIFO metaforge.html hung gate on a sync
+    // read, a symlinked tauri.conf.json passed from an outside file,
+    // and a giant main.rs was slurped whole to pass handler checks.
+    const rd=f=>readBoundedText(join(repo,f),10_000_000)??"";
     const rj=f=>{try{return JSON.parse(rd(f));}catch{return null;}};
-    for(const f of ["app/package.json","app/src/index.html","app/src-tauri/Cargo.toml","app/src-tauri/tauri.conf.json","app/src-tauri/src/main.rs","app/src-tauri/capabilities/default.json","app/src-tauri/icons/icon.png"])ck("exists "+f,existsSync(join(repo,f)));
+    for(const f of ["app/package.json","app/src/index.html","app/src-tauri/Cargo.toml","app/src-tauri/tauri.conf.json","app/src-tauri/src/main.rs","app/src-tauri/capabilities/default.json","app/src-tauri/icons/icon.png"])ck("exists "+f,isRegularFile(join(repo,f)));
     const conf=rj("app/src-tauri/tauri.conf.json");
     ck("tauri.conf identifier+frontendDist",!!(conf?.identifier&&conf?.build?.frontendDist),conf?conf.identifier+" "+conf.build?.frontendDist:"unparseable");
-    ck("frontendDist target exists",!!conf&&existsSync(join(repo,"app/src-tauri",conf.build.frontendDist,"index.html")));
+    const distTarget=conf?.build?.frontendDist?resolve(repo,"app/src-tauri",conf.build.frontendDist,"index.html"):"";
+    ck("frontendDist target exists",!!distTarget&&distTarget.startsWith(resolve(repo)+"/")&&isRegularFile(distTarget));
     const cargo=rd("app/src-tauri/Cargo.toml");
     ck("Cargo tauri v2 + dialog plugin",/tauri\s*=\s*\{\s*version\s*=\s*"2"/.test(cargo)&&cargo.includes("tauri-plugin-dialog"));
     const cap=rj("app/src-tauri/capabilities/default.json");
@@ -963,7 +1049,7 @@ function gate(dir,phase){
     ck("seed routes model calls via bridge modelProxy",rd("metaforge.html").includes("nativeModelFetch")&&rd("metaforge.html").includes("b.modelProxy(req)"));
     ck("path guard resolve_in_folder",main.includes("fn resolve_in_folder")&&main.includes("path escapes the touch-down folder"));
     const ui=readJson("ui.json"); ck("ui.json inherited theme/layout",!!(ui&&ui.theme&&ui.layout),ui?JSON.stringify(ui):"missing");
-    const bin=["app/src-tauri/target/release/metaforge-app","app/src-tauri/target/debug/metaforge-app"].find(f=>existsSync(join(repo,f)));
+    const bin=["app/src-tauri/target/release/metaforge-app","app/src-tauri/target/debug/metaforge-app"].find(f=>isRegularFile(join(repo,f)));
     ck("native binary compiled",!!bin,bin||"no target/ binary — build on a machine with cargo+Tauri deps");
   } else if(phase==="6"||phase==="phase6"){
     const rawList=readJson("proposals.json"); ck("proposals.json parses",Array.isArray(rawList));
@@ -983,8 +1069,16 @@ function gate(dir,phase){
         let bak=""; try{bak=(homeDirOk(dir,"improvements","versions")&&homeFileOk(dir,x.backup))?sha256(readFileSync(join(dir,x.backup))):"";}catch{}
         ck(x.id+" backup hash = baseHash (rollbackable)",bak===x.baseHash);
       }
-      let logLines=[]; try{if(!homeDirOk(dir,"improvements")||!homeFileOk(dir,join("improvements","log.jsonl")))throw 0;logLines=readFileSync(join(dir,"improvements","log.jsonl"),"utf8").trim().split("\n").filter(Boolean).map(l=>JSON.parse(l));}catch{}
-      ck("append-only log parses",Array.isArray(logLines),logLines.length+" events");
+      // A present-but-oversize/unparseable log FAILS here — never a
+      // silent "0 events" pass. Only a genuinely absent log is 0.
+      let logLines=[],logOk=true,logDetail="";
+      if(homeDirOk(dir,"improvements")&&existsSync(join(dir,"improvements","log.jsonl"))){
+        const logText=homeFileOk(dir,join("improvements","log.jsonl"))?readBoundedText(join(dir,"improvements","log.jsonl"),HOME_MAX):null;
+        if(logText===null){logOk=false;logDetail="oversize or not a single-link regular file";}
+        else try{logLines=logText.trim().split("\n").filter(Boolean).map(l=>JSON.parse(l));}
+          catch{logOk=false;logDetail="unparseable line";}
+      }
+      ck("append-only log parses",logOk,logOk?logLines.length+" events":logDetail);
       ck("every admitted file proposal in log",fileRecs.filter(x=>x.status==="approved").every(x=>logLines.some(e=>e.event==="admitted"&&e.id===x.id)));
     }
   } else { console.error("usage: gate <dir> <1|2|3|4|5|6> [repoRoot]"); process.exit(2); }
@@ -1029,7 +1123,7 @@ if(harnessCmds.includes(cmd)){
         deb=setTimeout(flush,Math.max(300,lastFlush+2000-Date.now())); });
       if(secs)setTimeout(()=>{if(deb)clearTimeout(deb); flush(); w.close();console.log("watch done");},secs*1000); }
     else if(cmd==="remind"){ const sub=args[1]; let r=loadReminders(dir);
-      if(sub==="add"){ const text=oneLineHome(args.slice(3).join(" ")).slice(0,500);
+      if(sub==="add"){ const text=cleanOut(oneLineHome(args.slice(3).join(" ")),500).slice(0,500);
         if(!text)throw new Error("usage: remind <dir> add 'in 5s' <text>");
         const item=withHomeLock(dir,()=>{const cur=loadReminders(dir);
           const it={id:Date.now().toString(36)+randId(),at:parseWhen(args[2]),text,fired:false};
@@ -1047,10 +1141,11 @@ if(harnessCmds.includes(cmd)){
           try{fired=withHomeLock(dir,()=>{const cur=loadReminders(dir); const due=[];
             for(const x of cur)if(!x.fired&&Date.parse(x.at)<=Date.now()){x.fired=true;due.push(x);}
             if(due.length)saveReminders(dir,cur); return due;});}
-          catch(e){console.error("reminder tick failed:",e.message);return;}
-          for(const x of fired){console.log("REMINDER:",oneLineHome(x.text));
-            try{appendHome(dir,"worklog.md",`\n- reminder fired: ${oneLineHome(x.text)}\n`);}catch{}}
-          if(fired.length){try{brief(dir,true); console.log("brief regenerated");}catch(e){console.error("reminder brief failed:",e.message);}} };
+          catch(e){console.error("reminder tick failed:",cleanOut(e.message,200));return;}
+          for(const x of fired){console.log("REMINDER:",cleanOut(oneLineHome(x.text)));
+            try{appendHome(dir,"worklog.md",`\n- reminder fired: ${cleanOut(oneLineHome(x.text))}\n`);}
+            catch(e){console.error("worklog append failed:",cleanOut(e.message,200));}}
+          if(fired.length){try{brief(dir,true); console.log("brief regenerated");}catch(e){console.error("reminder brief failed:",cleanOut(e.message,200));}} };
         tick(); const iv=setInterval(tick,500); setTimeout(()=>{clearInterval(iv);console.log("scheduler done");},secs*1000); }
       else throw new Error("usage: remind <dir> add 'in 5s' text | list | run [secs]"); }
     else if(cmd==="plugin"){ const sub=args[1]; const c=loadCfg(dir);
@@ -1092,7 +1187,9 @@ if(harnessCmds.includes(cmd)){
           if((path==="/api/chat"||(path.startsWith("/v1/")&&req.method==="POST"))&&!isJsonReq(req))
             return send(415,"application/json",JSON.stringify({error:"content-type must be application/json"}));
           if(path==="/api/smoke")return send(200,"application/json",JSON.stringify({ok:[...files,"metaforge-state.json"].every(f=>homeFileOk(dir,f)),dir}));
-          if(path==="/api/files")return send(200,"application/json",JSON.stringify(Object.fromEntries(files.map(f=>[f,readHome(dir,f)]))));
+          if(path==="/api/files"){const big=files.find(f=>fileTooBig(join(dir,f),HOME_MAX));
+            if(big)return send(413,"application/json",JSON.stringify({error:big+" too large (>"+HOME_MAX+" bytes) — refused"}));
+            return send(200,"application/json",JSON.stringify(Object.fromEntries(files.map(f=>[f,readHome(dir,f)]))));}
           if(path==="/api/brief")return send(200,"text/markdown",brief(dir));
           if(path==="/api/reminders")return send(200,"application/json",JSON.stringify(loadReminders(dir)));
           if(path==="/api/plugins")return send(200,"application/json",JSON.stringify(pluginList(dir)));
@@ -1101,8 +1198,8 @@ if(harnessCmds.includes(cmd)){
             if(!p.panel)return send(404,"text/plain","plugin has no panel.html");
             if(!homeDirOk(dir,p.source==="adopted"?"repos":"plugins",parts[2]))
               return send(403,"text/plain","plugin folder is a symlink — refused");
-            if(isSymlink(join(dir,p.source==="adopted"?"repos":"plugins",parts[2],"panel.html")))
-              return send(403,"text/plain","panel.html is a symlink — refused");
+            if(!isRegularFile(join(dir,p.source==="adopted"?"repos":"plugins",parts[2],"panel.html")))
+              return send(403,"text/plain","panel.html is not a regular file — refused");
             if(fileTooBig(join(dir,p.source==="adopted"?"repos":"plugins",parts[2],"panel.html"),PANEL_MAX))
               return send(413,"text/plain","panel.html too large (>"+PANEL_MAX+" bytes) — refused");
             // Panel is plugin code: sandbox to an opaque origin (no
@@ -1125,10 +1222,10 @@ if(harnessCmds.includes(cmd)){
             const up=await fetchBounded(c.router.local.baseUrl.replace(/\/v1$/,"")+req.url,{method:req.method,headers:{"content-type":"application/json"},body:req.method==="GET"?undefined:b},120000,5_000_000);
             return send(up.status,"application/json",up.text); }
           if(fileTooBig(join(dir,"metaforge.html"),PANEL_MAX*2))return send(413,"text/plain","metaforge.html too large — refused");
-          const html=(existsSync(join(dir,"metaforge.html"))&&!isSymlink(join(dir,"metaforge.html")))?readFileSync(join(dir,"metaforge.html")):"<h1>Metaforge</h1>";
+          const html=homeFileOk(dir,"metaforge.html")?readFileSync(join(dir,"metaforge.html")):"<h1>Metaforge</h1>";
           return send(200,"text/html",html);
-        }catch(e){return send(e.status||500,"application/json",JSON.stringify({error:e.message}));}
+        }catch(e){return send(e.status||500,"application/json",JSON.stringify({error:cleanOut(e.message,1000)}));}
       })).listen(port,"127.0.0.1",()=>console.log("Metaforge harness serving",dir,"http://127.0.0.1:"+port,"(loopback only) /api/chat /api/brief /api/plugins /v1/*"));
     }
-  }catch(e){console.error("ERROR:",e.message);process.exit(1);}
+  }catch(e){console.error("ERROR:",cleanOut(e.message,1000));process.exit(1);}
 }
