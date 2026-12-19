@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Metaforge CLI — touch-down, smoke, classify, memory from terminal. No browser picker needed.
-import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, lstatSync, appendFileSync } from "fs";
-import { join } from "path";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, lstatSync, renameSync, unlinkSync, openSync, fsyncSync, closeSync, chmodSync } from "fs";
+import { join, dirname, basename } from "path";
 const [cmd, ...args] = process.argv.slice(2);
 const home = args[0] || "./metaforge-home";
 const files = ["agent.md","memories.md","user.md","rules.md","worklog.md"];
@@ -17,8 +17,76 @@ function assertHomeFile(dir,name){const p=join(dir,name);let st;try{st=lstatSync
   return p;}
 function readHome(dir,name){try{const p=join(dir,name);const st=lstatSync(p);
   if(st.isSymbolicLink()||!st.isFile())return "";return readFileSync(p,"utf8");}catch{return "";}}
-function writeHome(dir,name,data){writeFileSync(assertHomeFile(dir,name),data);}
-function appendHome(dir,name,data){appendFileSync(assertHomeFile(dir,name),data);}
+// Atomic-write trust: state files are never truncated in place — a crash
+// or power loss mid-write would leave torn JSON the sanitizers read as
+// empty (config/reminders/lock silently reset), and a torn metaforge.html
+// copy would never be re-copied. Write a temp file in the same folder,
+// fsync it, rename over the target, fsync the folder. Existing mode is
+// preserved; a read-only target still refuses (rename alone would bypass
+// it where the folder is writable); a symlinked target still refuses —
+// and even if swapped in after the check, rename replaces the link
+// itself, never its victim. Note: rename breaks hardlinks to the old
+// file (the other link keeps the old content) — the standard atomic
+// tradeoff, and these are state files, not shared documents.
+function writeAtomic(path,data){
+  let st=null; try{st=lstatSync(path);}catch{}
+  if(st&&(st.isSymbolicLink()||!st.isFile()))
+    throw new Error("refused: "+basename(path)+" is not a regular file (symlink refused)");
+  if(st&&!(st.mode&0o200))
+    throw new Error("refused: "+basename(path)+" is read-only — not overwritten");
+  const dir=dirname(path);
+  const tmp=join(dir,".mf-tmp-"+process.pid+"-"+Math.random().toString(36).slice(2,10));
+  try{
+    const fd=openSync(tmp,"wx",st?(st.mode&0o777):0o666);
+    try{writeFileSync(fd,data); fsyncSync(fd);}finally{closeSync(fd);}
+    if(st)chmodSync(tmp,st.mode&0o777); // umask may have stripped bits
+    renameSync(tmp,path);
+    try{const dfd=openSync(dir,"r"); try{fsyncSync(dfd);}finally{closeSync(dfd);}}catch{}
+  }catch(e){ try{unlinkSync(tmp);}catch{} throw e; }
+}
+function appendDurable(path,data){
+  let st=null; try{st=lstatSync(path);}catch{}
+  if(st&&!(st.mode&0o200))
+    throw new Error("refused: "+basename(path)+" is read-only — not appended");
+  const fd=openSync(path,"a");
+  try{writeFileSync(fd,data); fsyncSync(fd);}finally{closeSync(fd);}
+}
+function writeHome(dir,name,data){writeAtomic(assertHomeFile(dir,name),data);}
+function appendHome(dir,name,data){appendDurable(assertHomeFile(dir,name),data);}
+// Concurrency trust: CLI, serve2, watcher, and the reminder scheduler
+// share one home, and atomic rename only stops torn files — two writers
+// that both load-then-save still lose one update (24 parallel reminder
+// adds kept 13). Every read-modify-write of home state runs under an
+// exclusive .mf-lock file (O_EXCL create, token-checked release).
+// Reentrant within a process (brief inside a locked tick); a lock older
+// than 30s is a crashed writer's and is broken; a fresh planted lock
+// fails closed after 15s rather than writing unlocked. Never held
+// across an await or a git clone.
+const heldLocks=new Set();
+function withHomeLock(dir,fn){
+  const key=join(dir,".mf-lock");
+  if(heldLocks.has(key))return fn();
+  mkdirSync(dir,{recursive:true});
+  const token=process.pid+"-"+Math.random().toString(36).slice(2,10);
+  const deadline=Date.now()+15000;
+  for(;;){
+    try{const fd=openSync(key,"wx",0o600);
+      try{writeFileSync(fd,token);}finally{closeSync(fd);} break;}
+    catch(e){
+      if(e.code!=="EEXIST")throw e;
+      try{const st=lstatSync(key);
+        if(Date.now()-st.mtimeMs>30000){unlinkSync(key);continue;}}catch{continue;}
+      if(Date.now()>deadline)
+        throw new Error("home is busy: another Metaforge writer holds .mf-lock in "+dir+" — retry in a moment (a lock over 30s old is broken automatically)");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,15);
+    }
+  }
+  heldLocks.add(key);
+  try{return fn();}
+  finally{heldLocks.delete(key);
+    try{if(readFileSync(key,"utf8")===token)unlinkSync(key);}catch{}}
+}
+const randId=()=>Math.random().toString(36).slice(2,8);
 function oneLineHome(t){return String(t??"").replace(/[\r\n]+/g," ").trim();}
 // Output trust: core home files are proposer/plugin-adjacent writable, so
 // anything echoed to a terminal or brief.md is bounded and stripped of
@@ -77,18 +145,44 @@ function readBoundedText(path,max){ // null when oversize/unreadable
   try{const st=lstatSync(path); if(st.isSymbolicLink()||!st.isFile()||st.size>max)return null;
     return readFileSync(path,"utf8");}catch{return null;}}
 function sanePermissions(v){return Array.isArray(v)?
-  v.filter(x=>typeof x==="string").slice(0,50).map(x=>cleanOut(oneLineHome(x),100)):[];}
-function touchdown(dir){
+  v.filter(x=>typeof x==="string").slice(0,20).map(x=>cleanOut(oneLineHome(x),60)):[];}
+// Collection trust: lock/config/plugin collections are proposer/plugin-
+// adjacent writable, so counts and member sizes are bounded at load —
+// a flooded lock/config/plugins folder must not dump megabytes from
+// list/config, hang gate/chat on thousands of entries, or carry
+// escape-laden names into terminal errors. Manifests keep only the
+// fields the harness acts on (type/permissions/network + bounded
+// identity), never an arbitrary blob copied into the lock.
+function saneManifest(m){if(!m||typeof m!=="object"||Array.isArray(m))return null;
+  const out={};
+  for(const k of ["type","name","version","title"])
+    if(typeof m[k]==="string")out[k]=cleanOut(oneLineHome(m[k]),200);
+  if(typeof m.frontmatter==="string")out.frontmatter=cleanOut(m.frontmatter,4000);
+  if(typeof m.bin==="string")out.bin=cleanOut(oneLineHome(m.bin),200);
+  else if(m.bin)out.bin=true;
+  if(Array.isArray(m.scripts))out.scripts=m.scripts.filter(x=>typeof x==="string")
+    .slice(0,50).map(x=>cleanOut(oneLineHome(x),100));
+  if(typeof m.parseError==="string")out.parseError=cleanOut(oneLineHome(m.parseError),200);
+  out.permissions=sanePermissions(m.permissions);
+  out.network=m.network===true;
+  return out;}
+function touchdownInner(dir){
   assertHomeDir(dir,"plugins");
+  // A crashed atomic write leaves its temp behind; clean stale ones
+  // (over an hour old — a fresh one may be a concurrent writer's).
+  try{for(const n of readdirSync(dir)){ if(!n.startsWith(".mf-tmp-"))continue;
+    try{const st=lstatSync(join(dir,n));
+      if(st.isFile()&&!st.isSymbolicLink()&&Date.now()-st.mtimeMs>3600_000)
+        unlinkSync(join(dir,n));}catch{} }}catch{}
   for(const f of [...files,"metaforge-state.json","ui.json","metaforge.html"])assertHomeFile(dir,f);
   const templates={
     "agent.md":"# Metaforge\n\nSingle file that grows into a harness. Local first.\n",
     "memories.md":"# Memories\n","user.md":"# User\n","rules.md":"# Rules\n\n- Local first.\n","worklog.md":"# Worklog\n"};
-  for(const f of files){ const p=join(dir,f); if(!existsSync(p)) writeFileSync(p,templates[f]); }
+  for(const f of files){ const p=join(dir,f); if(!existsSync(p)) writeAtomic(p,templates[f]); }
   const state=join(dir,"metaforge-state.json");
-  if(!existsSync(state)) writeFileSync(state,JSON.stringify({version:1,touchedDown:new Date().toISOString()},null,2));
+  if(!existsSync(state)) writeAtomic(state,JSON.stringify({version:1,touchedDown:new Date().toISOString()},null,2));
   const ui=join(dir,"ui.json");
-  if(!existsSync(ui)) writeFileSync(ui,JSON.stringify({theme:"dark",accent:"",layout:"command-center",chatTab:true},null,2));
+  if(!existsSync(ui)) writeAtomic(ui,JSON.stringify({theme:"dark",accent:"",layout:"command-center",chatTab:true},null,2));
   // The app itself lands in the folder (gate 1) — copy of the repo seed
   // beside this CLI. Never overwrite: the folder copy is the user's,
   // evolved UI and all. CLI copied away from the seed = say so, don't
@@ -97,11 +191,12 @@ function touchdown(dir){
   let appNote="metaforge.html (existing copy kept)";
   if(!existsSync(app)){
     const seed=new URL("../metaforge.html",import.meta.url).pathname;
-    if(existsSync(seed)){ copyFileSync(seed,app); appNote="metaforge.html (copied from seed)"; }
+    if(existsSync(seed)){ writeAtomic(app,readFileSync(seed)); appNote="metaforge.html (copied from seed)"; }
     else appNote="metaforge.html MISSING (no seed beside CLI — place metaforge.html in the folder)";
   }
   console.log("touch-down complete:",dir,files.join(", "),"metaforge-state.json",appNote);
 }
+function touchdown(dir){return withHomeLock(dir,()=>touchdownInner(dir));}
 function smoke(dir){
   // Smoke is the proof surface: PASS means a real regular file in the
   // folder — a directory/FIFO/symlink named agent.md is not a touch-down,
@@ -172,35 +267,82 @@ function localTrust(req){
   if(String(req.headers["sec-fetch-site"]||"").toLowerCase()==="cross-site")return false;
   return true;
 }
+// Response-header trust: private home data (/api/files, /api/brief) and
+// plugin panels ride a loopback origin — nosniff so HTML-shaped home
+// content is never sniffed into a same-origin scriptable document,
+// no-store so it never lands in a browser/proxy cache, no-referrer so
+// the loopback URL never leaks outbound. Non-app bodies also get a
+// sandbox CSP; the app itself gets none (its inline scripts/models are
+// the product), and the panel keeps its opaque-origin sandbox.
+function secHeaders(type,extra={}){
+  const h={"x-content-type-options":"nosniff","cache-control":"no-store",
+    "referrer-policy":"no-referrer",...extra};
+  if(type!=="text/html"&&!h["content-security-policy"])
+    h["content-security-policy"]="default-src 'none'; sandbox";
+  return h;}
+// Request trust: the state-changing routes (/api/chat, POST /v1/*)
+// require a JSON content-type — text/plain/form/multipart is the
+// simple-request shape any website can POST to 127.0.0.1 with no
+// preflight. And request receipt is time-bounded: slow headers and
+// slow-drip bodies are cut off instead of holding a connection (and
+// a slot) forever; both servers cap connections too.
+function isJsonReq(req){
+  return String(req.headers["content-type"]||"").split(";")[0].trim().toLowerCase()==="application/json";
+}
+function hardenServer(srv){
+  srv.headersTimeout=10_000; srv.requestTimeout=30_000;
+  srv.keepAliveTimeout=5_000; srv.maxConnections=128;
+  // headersTimeout alone does not cut a partial-header drip on this
+  // Node, so enforce it on the socket: 10s to finish headers, cleared
+  // while a request runs (body idle + upstream waits have own bounds),
+  // re-armed for the next keep-alive request.
+  const arm=sock=>sock.setTimeout(10_000,()=>sock.destroy());
+  srv.on("connection",arm);
+  srv.on("request",(req,res)=>{ req.socket.setTimeout(0);
+    res.on("finish",()=>{ if(!req.socket.destroyed)arm(req.socket); }); });
+  srv.on("clientError",(e,sock)=>{ try{sock.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");}catch{} });
+  return srv;
+}
 async function readBody(req,limit=1_000_000){
-  let b="",n=0; for await(const ch of req){ n+=ch.length;
-    if(n>limit){ const e=new Error("body too large"); e.status=413; throw e; } b+=ch; }
-  return b;
+  return await new Promise((resolve,reject)=>{
+    let b="",n=0,done=false,timer=null;
+    const fail=e=>{ if(done)return; done=true; clearTimeout(timer);
+      try{req.pause();}catch{} reject(e); }; // handler still sends 408/413
+    const arm=()=>{ clearTimeout(timer); timer=setTimeout(()=>{
+      const e=new Error("request body stalled — refused"); e.status=408; fail(e); },10_000);
+      if(timer.unref)timer.unref(); };
+    req.setEncoding("utf8"); arm();
+    req.on("data",ch=>{ arm(); n+=Buffer.byteLength(ch);
+      if(n>limit){ const e=new Error("body too large"); e.status=413; return fail(e); } b+=ch; });
+    req.on("end",()=>{ if(done)return; done=true; clearTimeout(timer); resolve(b); });
+    req.on("error",fail);
+    req.on("aborted",()=>{ const e=new Error("request aborted"); e.status=400; fail(e); });
+  });
 }
 if (cmd === "serve") {
   const dir = home; let port; try{port=validPort(args[1]);}catch(e){console.error("ERROR:",e.message);process.exit(1);}
   touchdown(dir);
-  createServer((req, res) => {
-    if(!localTrust(req)){ res.writeHead(403,{"content-type":"text/plain"}); return res.end("forbidden: local only"); }
+  hardenServer(createServer((req, res) => {
+    if(!localTrust(req)){ res.writeHead(403,{"content-type":"text/plain",...secHeaders("text/plain")}); return res.end("forbidden: local only"); }
     // Route trust (both servers): loopback is not a method boundary.
     // Read routes are GET-only, unknown /api/* is a JSON 404 (never the
     // app HTML with 200), the app fallback is GET-only, and the app is
     // size-capped here exactly as in serve2.
     const path=String(req.url||"").split("?")[0];
-    const sendJson=(code,obj,extra={})=>{res.writeHead(code,{"content-type":"application/json",...extra});res.end(JSON.stringify(obj));};
+    const sendJson=(code,obj,extra={})=>{res.writeHead(code,{"content-type":"application/json",...secHeaders("application/json",extra)});res.end(JSON.stringify(obj));};
     if(path.startsWith("/api/")&&!["/api/smoke","/api/files"].includes(path))
       return sendJson(404,{error:"unknown route: "+path});
     if(req.method!=="GET")
       return sendJson(405,{error:"method not allowed: "+req.method+" "+path},{allow:"GET"});
-    if (path === "/api/smoke") { res.setHeader("content-type","application/json");
+    if (path === "/api/smoke") { res.writeHead(200,{"content-type":"application/json",...secHeaders("application/json")});
       const ok = [...files,"metaforge-state.json"].every(f=>homeFileOk(dir,f));
       return res.end(JSON.stringify({ok, dir})); }
-    if (path === "/api/files") { res.setHeader("content-type","application/json");
+    if (path === "/api/files") { res.writeHead(200,{"content-type":"application/json",...secHeaders("application/json")});
       return res.end(JSON.stringify(Object.fromEntries(files.map(f=>[f, readHome(dir,f)])))); }
-    if(fileTooBig(join(dir,"metaforge.html"),PANEL_MAX*2)){ res.writeHead(413,{"content-type":"text/plain"}); return res.end("metaforge.html too large — refused"); }
+    if(fileTooBig(join(dir,"metaforge.html"),PANEL_MAX*2)){ res.writeHead(413,{"content-type":"text/plain",...secHeaders("text/plain")}); return res.end("metaforge.html too large — refused"); }
     const html = (existsSync(join(dir,"metaforge.html"))&&!isSymlink(join(dir,"metaforge.html"))) ? readFileSync(join(dir,"metaforge.html")) : "<h1>Metaforge home</h1><p>Place metaforge.html here, or use touchdown/smoke/memory via CLI.</p>";
-    res.setHeader("content-type","text/html"); res.end(html);
-  }).listen(port, "127.0.0.1", () => console.log("Metaforge serving", dir, "at http://127.0.0.1:"+port,"(loopback only)"));
+    res.writeHead(200,{"content-type":"text/html",...secHeaders("text/html")}); res.end(html);
+  })).listen(port, "127.0.0.1", () => console.log("Metaforge serving", dir, "at http://127.0.0.1:"+port,"(loopback only)"));
 }
 // Universal local-model bridge: serve proxies /v1/* to user's local model server,
 // so browser (file:// or https) talks same-origin, no CORS wall. Works Ollama,
@@ -229,21 +371,26 @@ function loadCfg(dir){
     const obj=v=>(v&&typeof v==="object"&&!Array.isArray(v))?v:{};
     const str=v=>typeof v==="string"?v:"";
     const strList=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"):null;
-    const ep=v=>{const o=obj(v);return {name:str(o.name),baseUrl:str(o.baseUrl),model:str(o.model),apiKeyEnv:str(o.apiKeyEnv)};};
+    const capStr=(v,n)=>typeof v==="string"?cleanOut(oneLineHome(v),n):"";
+    const ep=v=>{const o=obj(v);return {name:capStr(o.name,100),baseUrl:capStr(o.baseUrl,500),model:capStr(o.model,200),apiKeyEnv:capStr(o.apiKeyEnv,100)};};
     const user=obj(parsed);
-    const merged={...def,...user};
+    // Only known sections survive: unknown top-level keys are dropped,
+    // not carried into every config print/save.
+    const merged={...def};
     // Existing homes keep their router order; new default providers are
     // appended by name so an old config gains the fallback chain too.
-    const userCloud=(Array.isArray(user.router?.cloud)?user.router.cloud:[]).map(ep).filter(x=>x.name||x.baseUrl);
+    const userCloud=(Array.isArray(user.router?.cloud)?user.router.cloud:[]).slice(0,20).map(ep).filter(x=>x.name||x.baseUrl);
     const localIn=obj(user.router?.local), local={...def.router.local};
-    for(const k of ["baseUrl","model","apiKeyEnv"])if(typeof localIn[k]==="string")local[k]=localIn[k];
+    for(const [k,n] of [["baseUrl",500],["model",200],["apiKeyEnv",100]])
+      if(typeof localIn[k]==="string")local[k]=capStr(localIn[k],n);
     merged.router={local,
       cloud:[...userCloud,...DEFAULT_CLOUD.filter(d=>!userCloud.some(u=>u.name===d.name))]};
     const brief=obj(user.brief);
-    merged.brief={sections:strList(brief.sections)??def.brief.sections,topics:strList(brief.topics)??[]};
+    merged.brief={sections:(strList(brief.sections)??def.brief.sections).slice(0,20).map(t=>capStr(t,50)),
+      topics:(strList(brief.topics)??[]).slice(0,200).map(t=>capStr(t,200))};
     const gitea=obj(user.gitea);
-    merged.gitea={url:str(gitea.url)||def.gitea.url,tokenEnv:str(gitea.tokenEnv)||def.gitea.tokenEnv,repo:str(gitea.repo)};
-    merged.plugins={enabled:strList(obj(user.plugins).enabled)??[]};
+    merged.gitea={url:capStr(gitea.url,500)||def.gitea.url,tokenEnv:capStr(gitea.tokenEnv,100)||def.gitea.tokenEnv,repo:capStr(gitea.repo,200)};
+    merged.plugins={enabled:(strList(obj(user.plugins).enabled)??[]).slice(0,500).map(t=>capStr(t,200))};
     const budget=Number(obj(user.improve).maxAdmittedPerDay);
     merged.improve={maxAdmittedPerDay:Number.isFinite(budget)&&budget>=0?budget:3};
     return merged;
@@ -289,8 +436,13 @@ async function resolveModel(ep,headers,timeoutMs){
   if(!pick)throw new Error("provider offered no chat model");
   return pick;
 }
-async function tryEndpoint(ep,messages,timeoutMs=15000){
-  checkEgress(ep,ep.name==="local");
+async function tryEndpoint(ep,messages,timeoutMs=15000,isLocal=false){
+  // Egress-name trust: cloud entry names are config-controlled, so the
+  // local-slot plaintext allowance comes from slot position (routeChat
+  // passes it for router.local only), never from an entry naming
+  // itself "local" — that name would mail the prompt over plaintext
+  // http to any host a tampered config pairs with it.
+  checkEgress(ep,isLocal);
   if(ep.apiKeyEnv&&!process.env[ep.apiKeyEnv])throw new Error("skipped: set "+ep.apiKeyEnv+" to enable");
   const url=ep.baseUrl.replace(/\/$/,"")+( /\/chat\/completions$/.test(ep.baseUrl)?"":"/chat/completions");
   const headers={"content-type":"application/json","user-agent":"metaforge/2"};
@@ -328,13 +480,14 @@ function saneMessages(messages){
 async function routeChat(dir,messages){
   messages=saneMessages(messages);
   const c=loadCfg(dir); const chain=[];
-  if(c.router?.local?.baseUrl)chain.push({name:"local",...c.router.local});
-  for(const x of (c.router?.cloud||[]))chain.push(x);
+  if(c.router?.local?.baseUrl)chain.push({ep:{name:"local",...c.router.local},isLocal:true});
+  for(const x of (c.router?.cloud||[]))chain.push({ep:x,isLocal:false});
   const errs=[];
-  for(const ep of chain){ try{const t=await tryEndpoint(ep,messages); return {reply:t,via:ep.name||ep.baseUrl};}catch(e){errs.push((ep.name||ep.baseUrl)+": "+e.message);} }
-  throw new Error("all router endpoints failed: "+errs.join("; "));
+  for(const {ep,isLocal} of chain){ try{const t=await tryEndpoint(ep,messages,15000,isLocal); return {reply:t,via:ep.name||ep.baseUrl};}catch(e){errs.push(cleanOut(ep.name||ep.baseUrl,100)+": "+cleanOut(e.message,200));} }
+  throw new Error(cleanOut("all router endpoints failed: "+errs.slice(0,10).join("; ")
+    +(errs.length>10?"; \u2026and "+(errs.length-10)+" more":""),2000));
 }
-function brief(dir,quiet){
+function briefInner(dir,quiet){
   const c=loadCfg(dir); const read=f=>readHome(dir,f);
   const rems=loadReminders(dir).filter(r=>!r.fired);
   const lines=["# Brief — "+new Date().toISOString().slice(0,10),""];
@@ -351,6 +504,7 @@ function brief(dir,quiet){
   }
   const out=lines.join("\n"); writeHome(dir,"brief.md",out); if(!quiet)console.log(out); return out;
 }
+function brief(dir,quiet){return withHomeLock(dir,()=>briefInner(dir,quiet));}
 function remPath(dir){return join(dir,"reminders.json");}
 // Reminder trust: reminders.json is proposer/plugin-adjacent writable, so
 // entries are sanitized, not trusted — fired:"false" must not suppress a
@@ -395,7 +549,7 @@ function pluginList(dir){
   }
   const base=join(dir,"plugins"); let names=[];
   if(homeDirOk(dir,"plugins")){try{names=readdirSync(base);}catch{}}
-  for(const n of names){ if(seen.has(n))continue; const p=join(base,n); try{if(isSymlink(p)||!statSync(p).isDirectory())continue;}catch{continue;}
+  for(const n of names.sort().slice(0,500)){ if(seen.has(n))continue; const p=join(base,n); try{if(isSymlink(p)||!statSync(p).isDirectory())continue;}catch{continue;}
     let manifest=null,manifestOversize=false;
     try{const mp=join(p,"metaforge.json");
       if(!lstatSync(mp).isSymbolicLink()){
@@ -411,7 +565,7 @@ function pluginList(dir){
   }
   return out;
 }
-function setPluginEnabled(dir,name,on){
+function setPluginEnabledInner(dir,name,on){
   const p=pluginList(dir).find(x=>x.name===name);
   if(!p)throw new Error("not a plugin: "+name+" (plugin "+dir+" list) — adopt it or place it in plugins/ with a metaforge.json manifest first");
   if(on&&p.verdict==="unclear")throw new Error("refusing to enable "+name+": classified unclear (missing or unparseable manifest) — classification comes before enable, fix the manifest and re-adopt");
@@ -427,6 +581,7 @@ function setPluginEnabled(dir,name,on){
   saveCfg(dir,c);
   return pluginList(dir).find(x=>x.name===name);
 }
+function setPluginEnabled(dir,name,on){return withHomeLock(dir,()=>setPluginEnabledInner(dir,name,on));}
 async function gitea(dir,sub){
   if(!["check","list","push-state"].includes(sub))throw new Error("usage: gitea <dir> <check|list|push-state>");
   const c=loadCfg(dir); const base=(c.gitea?.url||"http://localhost:3000").replace(/\/$/,"");
@@ -480,15 +635,16 @@ function loadProposals(dir){try{const d=JSON.parse(readHome(dir,"proposals.json"
   }
   return out;}catch{return[];}}
 function saveProposals(dir,list){writeHome(dir,"proposals.json",JSON.stringify(list,null,2));}
-function proposals(dir){
+function proposalsInner(dir){
   const list=loadProposals(dir); // admission records are never overwritten
-  const add=(title,reason)=>{if(!list.some(x=>x.title===title&&x.status==="proposed"))list.push({id:"p"+Date.now().toString(36)+list.length,title,reason,status:"proposed"});};
+  const add=(title,reason)=>{if(!list.some(x=>x.title===title&&x.status==="proposed"))list.push({id:"p"+Date.now().toString(36)+randId()+list.length,title,reason,status:"proposed"});};
   for(const f of [...files,"metaforge-state.json"].filter(f=>!existsSync(join(dir,f))))add("Restore missing "+f,"smoke failure: "+f+" missing");
   if(!existsSync(cfgPath(dir)))add("Initialize metaforge.json router/brief/gitea config","no harness config");
   if(!pluginList(dir).some(p=>p.enabled))add("Enable a reviewed plugin","no plugins enabled");
   if(!loadCfg(dir).brief?.topics?.length)add("Configure brief topics","brief.topics empty — brief has no user-chosen contents");
   saveProposals(dir,list); return list;
 }
+function proposals(dir){return withHomeLock(dir,()=>proposalsInner(dir));}
 // --- Phase 6 gated self-improvement (#262): proposer != gate, deny-first ---
 // Candidate is stored + hash-pinned; nothing applies until approve re-verifies
 // the hash and a smoke check. Prior version kept by hash; rollback restores it.
@@ -505,7 +661,7 @@ function assertImproveTarget(dir,target){
 const sha256=b=>createHash("sha256").update(b).digest("hex");
 function improveLog(dir,ev){assertHomeDir(dir,"improvements");
   assertRegular(join(dir,"improvements","log.jsonl"),"improve log");
-  appendFileSync(join(dir,"improvements","log.jsonl"),JSON.stringify({at:new Date().toISOString(),...ev})+"\n");}
+  appendDurable(join(dir,"improvements","log.jsonl"),JSON.stringify({at:new Date().toISOString(),...ev})+"\n");}
 function admittedToday(dir){if(!homeDirOk(dir,"improvements")||!homeFileOk(dir,join("improvements","log.jsonl")))return 0;
   // Per-line parse: one malformed log line must not zero the count and
   // bypass the daily admission budget.
@@ -514,7 +670,7 @@ function admittedToday(dir){if(!homeDirOk(dir,"improvements")||!homeFileOk(dir,j
       if(!l.trim())continue; let e; try{e=JSON.parse(l);}catch{continue;}
       if(e&&e.event==="admitted"&&typeof e.at==="string"&&e.at.slice(0,10)===today)n++;}
     return n;}catch{return 0;}}
-function improveProposeFile(dir,target,candidatePath,reason){
+function improveProposeFileInner(dir,target,candidatePath,reason){
   assertImproveTarget(dir,target);
   if(!candidatePath)throw new Error("usage: improve <dir> propose-file <target> <candidatePath> [reason]");
   assertRegular(candidatePath,"candidate");
@@ -523,17 +679,17 @@ function improveProposeFile(dir,target,candidatePath,reason){
   const cand=readFileSync(candidatePath);
   if(!cand.length)throw new Error("candidate empty — denied");
   const base=existsSync(join(dir,target))?readFileSync(join(dir,target)):Buffer.alloc(0);
-  const id="i"+Date.now().toString(36);
+  const id="i"+Date.now().toString(36)+randId();
   assertHomeDir(dir,"improvements","candidates");
   assertRegular(join(dir,"improvements","log.jsonl"),"improve log");
-  writeFileSync(join(dir,"improvements","candidates",id+".candidate"),cand);
+  writeAtomic(join(dir,"improvements","candidates",id+".candidate"),cand);
   const rec={id,title:"Improve "+target,reason:cleanOut(oneLineHome(reason||"candidate proposed")),status:"proposed",target,
     candidateHash:sha256(cand),baseHash:sha256(base),proposedAt:new Date().toISOString()};
   const list=loadProposals(dir); list.push(rec); saveProposals(dir,list);
   improveLog(dir,{event:"proposed",id,target,candidateHash:rec.candidateHash,baseHash:rec.baseHash});
   console.log(JSON.stringify(rec,null,2)); return rec;
 }
-function improveDecide(dir,id,decision){
+function improveDecideInner(dir,id,decision){
   const list=loadProposals(dir); const p=list.find(x=>x.id===id);
   if(!p)throw new Error("no proposal "+id);
   if(decision==="deny"){ if(p.status!=="proposed")throw new Error(id+" is "+p.status+", not proposed");
@@ -548,7 +704,7 @@ function improveDecide(dir,id,decision){
     if(fileTooBig(join(dir,p.backup),CANDIDATE_MAX))throw new Error("backup too large — refusing rollback");
     const bak=readFileSync(join(dir,p.backup));
     if(sha256(bak)!==p.baseHash)throw new Error("backup hash mismatch — refusing rollback");
-    writeFileSync(join(dir,p.target),bak); p.status="rolled-back"; saveProposals(dir,list);
+    writeAtomic(join(dir,p.target),bak); p.status="rolled-back"; saveProposals(dir,list);
     improveLog(dir,{event:"rolled-back",id,target:p.target,restoredHash:p.baseHash});
     console.log("rolled back",p.target,"to",p.baseHash.slice(0,12)); return; }
   // approve = gate admission
@@ -575,13 +731,15 @@ function improveDecide(dir,id,decision){
   if(sha256(cur)!==p.baseHash)throw new Error(p.target+" changed since proposal — re-propose against current version");
   if(p.target.endsWith(".json"))JSON.parse(cand.toString("utf8")); // smoke: parses
   p.backup="improvements/versions/"+p.target+"."+p.baseHash.slice(0,12)+".bak";
-  writeFileSync(join(dir,p.backup),cur);
-  writeFileSync(join(dir,p.target),cand);
+  writeAtomic(join(dir,p.backup),cur);
+  writeAtomic(join(dir,p.target),cand);
   p.status="approved"; p.admittedAt=new Date().toISOString(); saveProposals(dir,list);
   improveLog(dir,{event:"admitted",id,target:p.target,candidateHash:p.candidateHash,baseHash:p.baseHash,backup:p.backup});
   console.log("admitted",p.target,p.baseHash.slice(0,12),"->",p.candidateHash.slice(0,12),"backup",p.backup);
 }
 
+function improveProposeFile(dir,target,candidatePath,reason){return withHomeLock(dir,()=>improveProposeFileInner(dir,target,candidatePath,reason));}
+function improveDecide(dir,id,decision){return withHomeLock(dir,()=>improveDecideInner(dir,id,decision));}
 // --- Literal repo adoption (Phase 4): clone is install, nothing executes ---
 import { execFileSync } from "child_process";
 function lockPath(dir){return join(dir,"plugins.lock");}
@@ -595,15 +753,22 @@ function lockPath(dir){return join(dir,"plugins.lock");}
 function loadLock(dir){try{const d=JSON.parse(readHome(dir,"plugins.lock"));
   const raw=Array.isArray(d)?d:(Array.isArray(d?.plugins)?d.plugins:[]);
   const seen=new Set(),out=[];
-  for(const e of raw){ if(!e||typeof e!=="object"||Array.isArray(e))continue;
+  for(const e of raw.slice(0,200)){ if(!e||typeof e!=="object"||Array.isArray(e))continue;
     if(typeof e.name!=="string"||!/^[A-Za-z0-9._-]+$/.test(e.name)||e.name==="."||e.name===".."||seen.has(e.name))continue;
     seen.add(e.name);
-    out.push({...e,name:e.name,url:typeof e.url==="string"?e.url:"",
+    // Explicit fields only: a tampered entry's extra/giant members are
+    // dropped here, never spread into list output or the next save.
+    out.push({name:e.name,
+      url:typeof e.url==="string"?cleanOut(oneLineHome(e.url),500):"",
       sha:/^[0-9a-f]{40}$/.test(e.sha||"")?e.sha:"",
       verdict:["backend-plugin","skill","separate-install","unclear"].includes(e.verdict)?e.verdict:"unclear",
       enabled:e.enabled===true,
-      manifest:(e.manifest&&typeof e.manifest==="object"&&!Array.isArray(e.manifest))?e.manifest:null,
-      evidence:Array.isArray(e.evidence)?e.evidence.filter(x=>typeof x==="string"):[]}); }
+      manifestFile:typeof e.manifestFile==="string"?cleanOut(oneLineHome(e.manifestFile),200):null,
+      manifest:saneManifest(e.manifest),
+      evidence:Array.isArray(e.evidence)?e.evidence.filter(x=>typeof x==="string")
+        .slice(0,10).map(x=>cleanOut(oneLineHome(x),120)):[],
+      files:Number.isFinite(e.files)&&e.files>=0?Math.floor(e.files):0,
+      adoptedAt:typeof e.adoptedAt==="string"?cleanOut(oneLineHome(e.adoptedAt),40):""}); }
   return out;}catch{return[];}}
 function saveLock(dir,list){writeHome(dir,"plugins.lock",JSON.stringify(list,null,2)+"\n");}
 function repoName(url){
@@ -654,7 +819,7 @@ function readManifest(dest,all){
       scripts:/\[project\.scripts\]/.test(text)};
     if(manifest.scripts)evidence.push("pyproject [project.scripts] (CLI entry)");}}
   for(const pat of [/^dockerfile$/i,/docker-compose.*\.ya?ml$/i,/\.service$/i])
-    if(all.some(x=>pat.test(x.split("/").pop())))evidence.push("separate-install signal: "+all.find(x=>pat.test(x.split("/").pop())));
+    if(all.some(x=>pat.test(x.split("/").pop())))evidence.push("separate-install signal: "+cleanOut(oneLineHome(all.find(x=>pat.test(x.split("/").pop()))),200));
   let verdict="unclear";
   if(manifest?.parseError){evidence.push("manifest unparseable: "+manifest.parseError); verdict="unclear";}
   else if(manifestFile&&/metaforge\.json$/i.test(manifestFile))verdict="backend-plugin";
@@ -697,13 +862,23 @@ function adoptRepo(dir,url){
   const {verdict,manifestFile,manifest,evidence}=readManifest(dest,all);
   // Enable was granted to a pinned SHA. A moved HEAD is unreviewed code:
   // re-adopt records the new pin but resets enabled until re-enabled.
-  const drifted=!!(prior&&prior.sha&&prior.sha!==sha);
-  if(drifted)console.log("sha drift:",name,prior.sha.slice(0,12),"->",sha.slice(0,12),"— enabled reset, re-review then: adopt "+dir+" enable "+name);
-  const entry={name,url,sha,verdict,enabled:drifted?false:(prior?!!prior.enabled:false),
-    manifestFile,manifest,evidence,files:all.length,adoptedAt:new Date().toISOString()};
-  if(drifted){const c=loadCfg(dir); if(c.plugins?.enabled?.includes(name)){c.plugins.enabled=c.plugins.enabled.filter(x=>x!==name); saveCfg(dir,c);}}
-  const next=lock.filter(x=>x.name!==name); next.push(entry);
-  next.sort((a,b)=>a.name.localeCompare(b.name)); saveLock(dir,next);
+  // Clone ran unlocked (it can take minutes); the lock/config update
+  // re-reads prior inside the home lock so a concurrent enable/adopt
+  // is not overwritten by this process's stale snapshot.
+  const entry=withHomeLock(dir,()=>{
+    const fresh=loadLock(dir); const cur=fresh.find(x=>x.name===name);
+    if(cur&&cur.url!==url)throw new Error(name+" already adopted from "+cur.url+" — refusing re-adopt from different URL "+url);
+    const drifted=!!(cur&&cur.sha&&cur.sha!==sha);
+    if(drifted)console.log("sha drift:",name,cur.sha.slice(0,12),"->",sha.slice(0,12),"— enabled reset, re-review then: adopt "+dir+" enable "+name);
+    const e={name,url:cleanOut(oneLineHome(url),500),sha,verdict,enabled:drifted?false:(cur?!!cur.enabled:false),
+      manifestFile,manifest:saneManifest(manifest),
+      evidence:evidence.slice(0,10).map(x=>cleanOut(oneLineHome(x),120)),
+      files:all.length,adoptedAt:new Date().toISOString()};
+    if(drifted){const c=loadCfg(dir); if(c.plugins?.enabled?.includes(name)){c.plugins.enabled=c.plugins.enabled.filter(x=>x!==name); saveCfg(dir,c);}}
+    const next=fresh.filter(x=>x.name!==name); next.push(e);
+    next.sort((a,b)=>a.name.localeCompare(b.name)); saveLock(dir,next);
+    return e;
+  });
   console.log(JSON.stringify(entry,null,2));
   console.log("plugins.lock:",lockPath(dir),"enabled:",entry.enabled,
     entry.enabled?"":"— enable explicitly: adopt "+dir+" enable "+name);
@@ -826,7 +1001,7 @@ if(harnessCmds.includes(cmd)){
   try{
     if(cmd==="gate") gate(dir,args[1]);
     else if(cmd==="config"){ if(args[1]!==undefined&&args[1]!=="init")throw new Error("usage: config <dir> [init]");
-      if(args[1]==="init"){saveCfg(dir,loadCfg(dir));console.log("wrote",cfgPath(dir));} console.log(JSON.stringify(loadCfg(dir),null,2)); }
+      if(args[1]==="init"){withHomeLock(dir,()=>saveCfg(dir,loadCfg(dir)));console.log("wrote",cfgPath(dir));} console.log(JSON.stringify(loadCfg(dir),null,2)); }
     else if(cmd==="chat"){ const msg=args.slice(1).join(" ");
       if(!msg.trim())throw new Error("usage: chat <dir> <message>"); const ctx=["agent.md","user.md","rules.md"].map(f=>readHome(dir,f).replace(/<!--[\s\S]*?-->/g,"").slice(0,400)).join("\n");
       const r=await routeChat(dir,[{role:"system",content:"You are Metaforge.\n"+ctx},{role:"user",content:msg}]); console.log("["+r.via+"] "+r.reply); }
@@ -847,7 +1022,7 @@ if(harnessCmds.includes(cmd)){
         console.log(line); try{appendHome(dir,"worklog.md","\n"+line+"\n");}catch(e){console.error("worklog append failed:",cleanOut(e.message,200));}
         const ok=[...files,"metaforge-state.json"].every(f=>homeFileOk(dir,f)); console.log("smoke",ok?"PASS":"FAIL");
         try{brief(dir,true); console.log("brief regenerated");}catch(e){console.error("brief regen failed:",cleanOut(e.message,200));} };
-      const w=fsWatch(dir,{recursive:false},(ev,name)=>{ if(!name||name==="worklog.md"||name==="brief.md")return;
+      const w=fsWatch(dir,{recursive:false},(ev,name)=>{ if(!name||name==="worklog.md"||name==="brief.md"||name.startsWith(".mf-tmp-")||name===".mf-lock")return;
         const clean=cleanOut(oneLineHome(name),200)||"(unnamed)";
         pending.set(clean,(pending.get(clean)||0)+1);
         if(deb)return;
@@ -856,15 +1031,26 @@ if(harnessCmds.includes(cmd)){
     else if(cmd==="remind"){ const sub=args[1]; let r=loadReminders(dir);
       if(sub==="add"){ const text=oneLineHome(args.slice(3).join(" ")).slice(0,500);
         if(!text)throw new Error("usage: remind <dir> add 'in 5s' <text>");
-        const item={id:Date.now().toString(36),at:parseWhen(args[2]),text,fired:false}; r.push(item); saveReminders(dir,r); console.log(JSON.stringify(item)); }
+        const item=withHomeLock(dir,()=>{const cur=loadReminders(dir);
+          const it={id:Date.now().toString(36)+randId(),at:parseWhen(args[2]),text,fired:false};
+          cur.push(it); saveReminders(dir,cur); return it;});
+        console.log(JSON.stringify(item)); }
       else if(sub==="list")console.log(JSON.stringify(r,null,2));
       else if(sub==="run"){ const secs=args[2]===undefined?5:Number(args[2]);
         if(!Number.isFinite(secs)||secs<0||secs>86400)throw new Error("usage: remind <dir> run [secs 0-86400]");
         console.log("reminder scheduler",secs+"s");
-        const tick=()=>{ let ch=false; for(const x of r){ if(!x.fired&&Date.parse(x.at)<=Date.now()){x.fired=true;ch=true;console.log("REMINDER:",oneLineHome(x.text)); try{appendHome(dir,"worklog.md",`\n- reminder fired: ${oneLineHome(x.text)}\n`);}catch{}} }
-          // fired is already marked in memory, so a failed save/brief
-          // logs once instead of crashing the scheduler or refiring.
-          if(ch){try{saveReminders(dir,r); brief(dir,true); console.log("brief regenerated");}catch(e){console.error("reminder save/brief failed:",e.message);}} };
+        const tick=()=>{ let fired=[];
+          // Reload inside the lock each tick: this process lives for
+          // the whole run, and saving its startup snapshot would erase
+          // reminders added meanwhile. fired is saved before printing,
+          // so a failed brief logs once instead of refiring.
+          try{fired=withHomeLock(dir,()=>{const cur=loadReminders(dir); const due=[];
+            for(const x of cur)if(!x.fired&&Date.parse(x.at)<=Date.now()){x.fired=true;due.push(x);}
+            if(due.length)saveReminders(dir,cur); return due;});}
+          catch(e){console.error("reminder tick failed:",e.message);return;}
+          for(const x of fired){console.log("REMINDER:",oneLineHome(x.text));
+            try{appendHome(dir,"worklog.md",`\n- reminder fired: ${oneLineHome(x.text)}\n`);}catch{}}
+          if(fired.length){try{brief(dir,true); console.log("brief regenerated");}catch(e){console.error("reminder brief failed:",e.message);}} };
         tick(); const iv=setInterval(tick,500); setTimeout(()=>{clearInterval(iv);console.log("scheduler done");},secs*1000); }
       else throw new Error("usage: remind <dir> add 'in 5s' text | list | run [secs]"); }
     else if(cmd==="plugin"){ const sub=args[1]; const c=loadCfg(dir);
@@ -872,7 +1058,7 @@ if(harnessCmds.includes(cmd)){
       else if(sub==="enable"||sub==="disable"){ const n=args[2];
         if(!n)throw new Error("usage: plugin <dir> "+sub+" <name>");
         const p=setPluginEnabled(dir,n,sub==="enable");
-        console.log(sub,n,p.source,p.verdict,"enabled:",p.enabled); }
+        console.log(sub,cleanOut(oneLineHome(n),200),p.source,p.verdict,"enabled:",p.enabled); }
       else if(sub==="classify"){ if(!args[2])throw new Error("usage: plugin <dir> classify <name>");
         const p=pluginList(dir).find(x=>x.name===args[2]);
         if(!p)throw new Error("plugin not found: "+args[2]);
@@ -886,7 +1072,7 @@ if(harnessCmds.includes(cmd)){
       else if(sub==="approve"||sub==="deny"||sub==="rollback")improveDecide(dir,args[2],sub);
       else throw new Error("usage: improve <dir> propose|list|propose-file <target> <candidate> [reason]|approve <id>|deny <id>|rollback <id>"); }
     else if(cmd==="serve2"){ const port=validPort(args[1]); touchdown(dir);
-      createServer(async(req,res)=>{ const send=(code,type,body,extra={})=>{res.writeHead(code,{"content-type":type,...extra});res.end(body);};
+      hardenServer(createServer(async(req,res)=>{ const send=(code,type,body,extra={})=>{res.writeHead(code,{"content-type":type,...secHeaders(type,extra)});res.end(body);};
         try{
           if(!localTrust(req))return send(403,"text/plain","forbidden: local only");
           // Route trust: read routes GET-only (POST/DELETE on /api/brief
@@ -903,6 +1089,8 @@ if(harnessCmds.includes(cmd)){
             return send(404,"application/json",JSON.stringify({error:"unknown route: "+path}));
           if(!path.startsWith("/v1/")&&!readRoutes.includes(path)&&path!=="/api/chat"&&!path.startsWith("/plugins/")&&req.method!=="GET")
             return method405("GET");
+          if((path==="/api/chat"||(path.startsWith("/v1/")&&req.method==="POST"))&&!isJsonReq(req))
+            return send(415,"application/json",JSON.stringify({error:"content-type must be application/json"}));
           if(path==="/api/smoke")return send(200,"application/json",JSON.stringify({ok:[...files,"metaforge-state.json"].every(f=>homeFileOk(dir,f)),dir}));
           if(path==="/api/files")return send(200,"application/json",JSON.stringify(Object.fromEntries(files.map(f=>[f,readHome(dir,f)]))));
           if(path==="/api/brief")return send(200,"text/markdown",brief(dir));
@@ -940,7 +1128,7 @@ if(harnessCmds.includes(cmd)){
           const html=(existsSync(join(dir,"metaforge.html"))&&!isSymlink(join(dir,"metaforge.html")))?readFileSync(join(dir,"metaforge.html")):"<h1>Metaforge</h1>";
           return send(200,"text/html",html);
         }catch(e){return send(e.status||500,"application/json",JSON.stringify({error:e.message}));}
-      }).listen(port,"127.0.0.1",()=>console.log("Metaforge harness serving",dir,"http://127.0.0.1:"+port,"(loopback only) /api/chat /api/brief /api/plugins /v1/*"));
+      })).listen(port,"127.0.0.1",()=>console.log("Metaforge harness serving",dir,"http://127.0.0.1:"+port,"(loopback only) /api/chat /api/brief /api/plugins /v1/*"));
     }
   }catch(e){console.error("ERROR:",e.message);process.exit(1);}
 }
