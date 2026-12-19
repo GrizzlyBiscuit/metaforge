@@ -16,7 +16,7 @@ const files = ["agent.md","memories.md","user.md","rules.md","worklog.md"];
 // A cred word (token/secret/key/password/…) with up to three separated
 // prefix segments and up to two suffix segments is a cred param; the
 // separator requirement keeps monkey/keyboard/author/api-version benign.
-const CRED_PARAM="(?:[a-z]+[-_.+ ]){0,3}(?:token|secret|key|password|passwd|pwd|passphrase)(?:[-_.+ ][a-z]+){0,2}|(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|(?:access|refresh|id|auth|private|oauth|bearer|csrf)?[-_.+ ]?token|(?:client|api|consumer|app|shared|webhook)?[-_.+ ]?secret|auth|authorization|bearer|oauth|jwt|session(?:[-_.+ ]?id)?|cookie|credentials?|signature|sig|x-amz-signature";
+const CRED_PARAM="(?:[a-z]+[-_.+ ]){0,3}(?:token|secret|key|password|passwd|pwd|passphrase)(?:[-_.+ ][a-z]+){0,2}|(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|(?:access|refresh|id|auth|private|oauth|bearer|csrf)?[-_.+ ]?token|(?:client|api|consumer|app|shared|webhook)?[-_.+ ]?secret|auth|authorization|bearer|oauth|jwt|session(?:[-_.+ ]?id)?|cookie|credentials?|signature|sig|x-amz-signature|(?:access|refresh|id|auth|private|oauth|bearer|csrf|client|api|consumer|app|shared|webhook|signing|master|encryption|ssh|db)(?:Token|Secret|Key|Password)";
 // Home trust: a planted symlink in the touch-down folder must not turn
 // brief/config/remind/watch into writes outside the home, or memory/
 // chat//api/files into reads of outside files. Core home files are
