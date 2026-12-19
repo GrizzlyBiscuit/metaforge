@@ -4381,7 +4381,7 @@
         chatHistory.push({ role: "assistant", content: askChange });
         if (chatHistory.length > 12) chatHistory = chatHistory.slice(-12);
       } else {
-        say("Tell me what to change — a name, or what someone would like — and I shall see to it, then we build.", "bot");
+        if (/^skip$/i.test(t.trim())) { finish(); return; } say("Tell me what to change, or say yes / skip to build as-is.", "bot");
       }
       return;
     }
@@ -4523,7 +4523,7 @@
           return;
         }
       }
-      say("Tell me what to change — a name, or what someone would like — and I shall see to it, then we build.");
+      if (/^skip$/i.test(t.trim())) { finish(); return; } say("Tell me what to change, or say yes / skip to build as-is.");
       return;
     }
     if (state === "done") {

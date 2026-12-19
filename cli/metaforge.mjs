@@ -42,7 +42,7 @@ if(cmd==="touchdown")touchdown(home);
 else if(cmd==="smoke")smoke(home);
 else if(cmd==="classify")await classify(args[0]);
 else if(cmd==="memory")memory(home,args.slice(1).join(" "));
-else if(!["config","chat","watch","brief","remind","plugin","gitea","improve","serve2","serve"].includes(cmd)) console.log("usage: metaforge <touchdown|smoke|classify|memory|config|chat|watch|brief|remind|plugin|gitea|improve|serve|serve2> [dir] ...");
+else if(!["config","chat","watch","brief","remind","plugin","gitea","improve","serve2","serve","adopt"].includes(cmd)) console.log("usage: metaforge <touchdown|smoke|classify|memory|config|chat|watch|brief|remind|plugin|gitea|improve|serve|serve2|adopt> [dir] ...");
 // serve: bridge local file to any browser (incl. restricted panels) over http, touch-down via API
 import { createServer } from "http";
 if (cmd === "serve") {
@@ -151,8 +151,99 @@ function proposals(dir){
   if(!loadCfg(dir).brief?.topics?.length)list.push({id:"p"+(list.length+1),title:"Configure brief topics",reason:"brief.topics empty — brief has no user-chosen contents",status:"proposed"});
   writeFileSync(join(dir,"proposals.json"),JSON.stringify(list,null,2)); return list;
 }
+
+// --- Literal repo adoption (Phase 4): clone is install, nothing executes ---
+import { execFileSync } from "child_process";
+function lockPath(dir){return join(dir,"plugins.lock");}
+function loadLock(dir){try{const d=JSON.parse(readFileSync(lockPath(dir),"utf8"));return Array.isArray(d)?d:(d.plugins||[]);}catch{return[];}}
+function saveLock(dir,list){writeFileSync(lockPath(dir),JSON.stringify(list,null,2)+"\n");}
+function repoName(url){
+  const clean=url.replace(/\/+$/,"").replace(/\.git$/,"");
+  const base=clean.split(/[\/:]/).filter(Boolean).pop()||"";
+  const name=base.replace(/[^A-Za-z0-9._-]/g,"-").replace(/^\.+/,"");
+  if(!name||name==="."||name==="..")throw new Error("cannot derive repo name from URL");
+  return name;
+}
+function walkFiles(root,rel="",out=[],depth=0){
+  if(depth>4||out.length>2000)return out;
+  let entries=[]; try{entries=readdirSync(join(root,rel),{withFileTypes:true});}catch{return out;}
+  for(const e of entries){
+    if(e.name===".git"||e.name==="node_modules")continue;
+    const r=rel?rel+"/"+e.name:e.name;
+    if(e.isDirectory())walkFiles(root,r,out,depth+1); else out.push(r);
+  }
+  return out;
+}
+function readManifest(dest,all){
+  const has=f=>all.some(x=>x.toLowerCase()===f.toLowerCase());
+  const find=f=>all.find(x=>x.toLowerCase()===f.toLowerCase());
+  const evidence=[]; let manifest=null, manifestFile=null;
+  if(has("metaforge.json")){manifestFile=find("metaforge.json");evidence.push("metaforge.json present");
+    try{manifest=JSON.parse(readFileSync(join(dest,manifestFile),"utf8"));}catch(e){manifest={parseError:e.message};}}
+  else if(has("SKILL.md")){manifestFile=find("SKILL.md");evidence.push("SKILL.md present");
+    const text=readFileSync(join(dest,manifestFile),"utf8");
+    const fm=text.match(/^---\n([\s\S]*?)\n---/);
+    manifest={frontmatter:fm?fm[1].trim():"",title:(text.match(/^#\s+(.+)$/m)||[])[1]||""};}
+  else if(has("package.json")){manifestFile=find("package.json");evidence.push("package.json present");
+    try{const d=JSON.parse(readFileSync(join(dest,manifestFile),"utf8"));
+      manifest={name:d.name||"",version:d.version||"",bin:d.bin||null,scripts:Object.keys(d.scripts||{})};
+      if(d.bin)evidence.push("package.json bin (CLI entry)");
+      if(d.scripts?.start)evidence.push("package.json start script (own process)");
+    }catch(e){manifest={parseError:e.message};}}
+  else if(has("pyproject.toml")){manifestFile=find("pyproject.toml");evidence.push("pyproject.toml present");
+    const text=readFileSync(join(dest,manifestFile),"utf8");
+    manifest={name:(text.match(/^name\s*=\s*"([^"]+)"/m)||[])[1]||"",
+      scripts:/\[project\.scripts\]/.test(text)};
+    if(manifest.scripts)evidence.push("pyproject [project.scripts] (CLI entry)");}
+  for(const pat of [/^dockerfile$/i,/docker-compose.*\.ya?ml$/i,/\.service$/i])
+    if(all.some(x=>pat.test(x.split("/").pop())))evidence.push("separate-install signal: "+all.find(x=>pat.test(x.split("/").pop())));
+  let verdict="unclear";
+  if(manifestFile&&/metaforge\.json$/i.test(manifestFile))verdict="backend-plugin";
+  else if(manifestFile&&/SKILL\.md$/i.test(manifestFile))verdict="skill";
+  else if(manifestFile||evidence.some(e=>e.startsWith("separate-install")))verdict="separate-install";
+  return {verdict,manifestFile,manifest,evidence};
+}
+function adoptRepo(dir,url){
+  if(!url||url.startsWith("-"))throw new Error("usage: adopt <dir> <git-url>");
+  const name=repoName(url);
+  const reposDir=join(dir,"repos"), dest=join(reposDir,name);
+  mkdirSync(reposDir,{recursive:true});
+  const lock=loadLock(dir); const prior=lock.find(x=>x.name===name);
+  if(existsSync(join(dest,".git"))){
+    console.log("already cloned:",dest,"(no re-clone, nothing executed)");
+  } else if(existsSync(dest)){
+    throw new Error(dest+" exists and is not a git clone; refusing to overwrite");
+  } else {
+    console.log("cloning (depth 1, no execution, no deps):",url,"->",dest);
+    execFileSync("git",["clone","--depth","1","--",url,dest],
+      {stdio:"inherit",env:{...process.env,GIT_TERMINAL_PROMPT:"0"}});
+  }
+  const sha=execFileSync("git",["-C",dest,"rev-parse","HEAD"],{encoding:"utf8"}).trim();
+  const all=walkFiles(dest);
+  const {verdict,manifestFile,manifest,evidence}=readManifest(dest,all);
+  const entry={name,url,sha,verdict,enabled:prior?!!prior.enabled:false,
+    manifestFile,manifest,evidence,files:all.length,adoptedAt:new Date().toISOString()};
+  const next=lock.filter(x=>x.name!==name); next.push(entry);
+  next.sort((a,b)=>a.name.localeCompare(b.name)); saveLock(dir,next);
+  console.log(JSON.stringify(entry,null,2));
+  console.log("plugins.lock:",lockPath(dir),"enabled:",entry.enabled,
+    entry.enabled?"":"— enable explicitly: adopt "+dir+" enable "+name);
+  return entry;
+}
+function adoptCmd(dir,sub,arg){
+  if(sub==="list"){console.log(JSON.stringify(loadLock(dir),null,2));return;}
+  if(sub==="enable"||sub==="disable"){
+    if(!arg)throw new Error("usage: adopt <dir> "+sub+" <name>");
+    const lock=loadLock(dir); const e=lock.find(x=>x.name===arg);
+    if(!e)throw new Error("not adopted: "+arg+" (adopt <dir> list)");
+    e.enabled=sub==="enable"; saveLock(dir,lock);
+    console.log(sub==="enable"?"enabled":"disabled",e.name,e.sha,e.verdict);
+    console.log(JSON.stringify(e,null,2)); return;
+  }
+  adoptRepo(dir,sub);
+}
 // dispatch for harness commands (existing commands above unchanged)
-const harnessCmds=["config","chat","watch","brief","remind","plugin","gitea","improve","serve2"];
+const harnessCmds=["config","chat","watch","brief","remind","plugin","gitea","improve","serve2","adopt"];
 if(harnessCmds.includes(cmd)){
   const dir=home;
   try{
@@ -180,6 +271,7 @@ if(harnessCmds.includes(cmd)){
         saveCfg(dir,c); console.log(sub,n,JSON.stringify(c.plugins.enabled)); }
       else if(sub==="classify"){ console.log(JSON.stringify(pluginList(dir).find(p=>p.name===args[2])||{error:"not found"},null,2)); }
       else console.log("usage: plugin <dir> list|classify <name>|enable <name>|disable <name>"); }
+    else if(cmd==="adopt") adoptCmd(dir,args[1],args[2]);
     else if(cmd==="gitea") await gitea(dir,args[1]);
     else if(cmd==="improve"){ const sub=args[1];
       if(sub==="propose"||sub==="list")console.log(JSON.stringify(sub==="propose"?proposals(dir):JSON.parse(readFileSync(join(dir,"proposals.json"),"utf8")),null,2));
