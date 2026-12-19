@@ -16,7 +16,14 @@ const files = ["agent.md","memories.md","user.md","rules.md","worklog.md"];
 // A cred word (token/secret/key/password/…) with up to three separated
 // prefix segments and up to two suffix segments is a cred param; the
 // separator requirement keeps monkey/keyboard/author/api-version benign.
-const CRED_PARAM="(?:[a-z]+[-_.+ ]){0,3}(?:token|secret|key|password|passwd|pwd|passphrase)(?:[-_.+ ][a-z]+){0,2}|(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|(?:access|refresh|id|auth|private|oauth|bearer|csrf)?[-_.+ ]?token|(?:client|api|consumer|app|shared|webhook)?[-_.+ ]?secret|auth|authorization|bearer|oauth|jwt|session(?:[-_.+ ]?id)?|cookie|credentials?|signature|sig|x-amz-signature|(?:access|refresh|id|auth|private|oauth|bearer|csrf|client|api|consumer|app|shared|webhook|signing|master|encryption|ssh|db)(?:Token|Secret|Key|Password)";
+// Cred-presigned trust: presigned-URL params (X-Amz-Credential,
+// X-Goog-Signature/Credential, AWSAccessKeyId, GoogleAccessId) and OAuth
+// code/assertion params (auth_code, verification_code, client_assertion)
+// matched no alternative — config/gate/lock echoed them and adopt tried
+// cloning a ?X-Amz-Credential=… URL. Prefixed credential/signature, the
+// access-key-id forms, and code/assertion with a cred prefix now count;
+// bare code/monkey/keyboard stay benign.
+const CRED_PARAM="(?:[a-z]+[-_.+ ]){0,3}(?:token|secret|key|password|passwd|pwd|passphrase)(?:[-_.+ ][a-z]+){0,2}|(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|(?:access|refresh|id|auth|private|oauth|bearer|csrf)?[-_.+ ]?token|(?:client|api|consumer|app|shared|webhook)?[-_.+ ]?secret|auth|authorization|bearer|oauth|jwt|session(?:[-_.+ ]?id)?|cookie|(?:[a-z]+[-_.+ ]){0,3}(?:credentials?|signature)|sig|(?:aws|google)?[-_.+ ]?access[-_.+ ]?(?:key[-_.+ ]?)?id|(?:auth|verification|one[-_.+ ]?time|otp|totp|mfa|login|security|confirmation|reset)[-_.+ ]?code|client[-_.+ ]?assertion|(?:access|refresh|id|auth|private|oauth|bearer|csrf|client|api|consumer|app|shared|webhook|signing|master|encryption|ssh|db)(?:Token|Secret|Key|Password)|accessKeyId|authCode|verificationCode|clientAssertion";
 // Home trust: a planted symlink in the touch-down folder must not turn
 // brief/config/remind/watch into writes outside the home, or memory/
 // chat//api/files into reads of outside files. Core home files are
