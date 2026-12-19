@@ -52,7 +52,18 @@ Higher-level engineering through AI prompting. You do not have to know how to co
 
 ## Status
 
-Beginning. The file is the seed and it works: the chat, the profiles, the roadmap, the command-center build-out, open chat with the small model, remembering across sessions, and the five files it writes about itself are in `metaforge.html`. The scheduled briefs, the tools, and the higher levels are next. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is built and what is next.
+v2. The seed works standalone as one file: onboarding, command center, touch-down to plain files (with zip export/import where the folder picker is unavailable), local-model catalog and universal OpenAI-compatible connect, plugin classify/convert with sandbox proof, Gitea check, cited memory recall (meaning search when embeddings are loaded, keyword otherwise — labeled honestly), health smoke checks, and a Phase 7 "What next" starter pack. Crash/reload restores the session. The one proof that still needs a human at a keyboard is the native folder picker + external-edit notice on a GUI machine; the zip fallback path is proven.
+
+## Optional Docker home stack
+
+The seed HTML never needs Docker. If you want the outside pieces boxed together — Gitea, Ollama, and the Metaforge serve bridge — `docker-compose.yml` runs all three:
+
+```sh
+docker compose up -d
+# Gitea :3000 · Ollama :11434 · Metaforge :8765
+```
+
+State stays plain files in a named volume; migrate in or out by mounting the same touch-down folder. Docker is packaging, never a gate.
 
 ## License
 
@@ -61,5 +72,6 @@ MIT. See [LICENSE](LICENSE).
 ## Repo layout
 - `metaforge.html` — the seed. Download, open, touch down to a folder.
 - `cli/metaforge.mjs` — touchdown / smoke / classify / memory / serve (same-origin /v1 proxy for local models).
+- `docker-compose.yml` — optional Gitea + Ollama + serve stack.
 - `docs/ARCHITECTURE.md`, `docs/METHOD.md`, `docs/PLUGIN-CONVERSION.md`
 - Settings inside the seed: Local models catalog, Plugins classifier/converter, Gitea check, Memory, Health, What next starter pack.

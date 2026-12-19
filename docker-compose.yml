@@ -14,10 +14,13 @@ services:
   metaforge-serve:
     image: node:22-alpine
     restart: unless-stopped
-    working_dir: /app
-    volumes: ["./:/app:ro"]
-    command: node cli/metaforge.mjs serve /app 8765
+    volumes:
+      - "./:/srv:ro"
+      - "metaforge-data:/data"
+    # serve needs a writable touch-down home; seed code stays read-only
+    command: sh -c "cp /srv/metaforge.html /data/metaforge.html && node /srv/cli/metaforge.mjs serve /data 8765"
     ports: ["8765:8765"]
 volumes:
   gitea-data:
   ollama-data:
+  metaforge-data:
