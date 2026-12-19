@@ -4613,6 +4613,7 @@
   // it instead of starting over: the people, the roadmap, the chat —
   // and it greets you by name.
   function restoreSession(){
+    if (!phases.length && people.length) phases = buildRoadmap();
     state = "done";
     showProfiles();
     fillTiles();
