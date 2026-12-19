@@ -2373,6 +2373,7 @@
       var reply = await modelReply(
         [{ role: "system", content: "You are Metaforge, a friendly setup assistant. The user is setting up and said something that is not an answer to your setup question. Answer what they said briefly, in one or two short sentences, in plain words. Do not ask a question — the setup question follows separately." }].concat(hist),
         128, 0.7);
+      if (reply && (/[\u4e00-\u9fff]/.test(reply) || (reply.match(/[^a-zA-Z0-9 .,!?'"()-]/g)||[]).length > reply.length*0.15)) reply = "";
       if (reply) {
         reply = reply.split("\n")[0].trim();
         if (reply.length > 400) reply = reply.slice(0, 400).trim();
@@ -2632,6 +2633,7 @@
   // messages is a [{role, content}] list; the tiny model gets it as
   // ChatML so the instruct model treats it as a conversation, not a
   // text continuation.
+  function saneReply(t){ if(!t) return ''; t=String(t).trim(); if(/[\u4e00-\u9fff\u0400-\u04ff\u0600-\u06ff\ufffd]/.test(t)) return ''; var bad=(t.match(/[^a-zA-Z0-9 .,!?"'()\-:\/\n]/g)||[]).length; if(bad>t.length*0.12) return ''; return t; }
   async function modelReply(messages, maxTokens, temperature){
     var temp = (typeof temperature === "number") ? temperature : 0.7;
     var maxT = maxTokens || 256;
@@ -2657,7 +2659,7 @@
         if (res.ok) {
           var data = await res.json();
           var t = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-          if (t) return t.trim();
+          if (t && saneReply(t)) return saneReply(t);
         }
         if ((res.status === 400 || res.status === 402 || res.status === 429) && biggerModelChoice && biggerModelChoice.kind === "cloud" && biggerModelChoice.provider === "pollinations") {
           markBiggerModelDown("free cloud limit (about 1 reply per 45s) — wait a bit, or add your own key in Settings > API Keys");
@@ -2671,7 +2673,7 @@
         var prompt = chatML(messages);
         var out = await model(prompt, { max_new_tokens: maxT, temperature: temp, do_sample: temp > 0.2, return_full_text: false });
         var t2 = extractGenerated(out, prompt);
-        if (t2) return t2;
+        if (t2 && saneReply(t2)) return saneReply(t2);
       } catch (e) { /* no reply */ }
     }
     return null;
@@ -2893,10 +2895,16 @@
       desc: "Level 5 — it keeps the brief fresh. The brief refreshes on its own clock while this tab is open. True away-work — briefs and reminders that fire while you are gone — comes with the harness."
     });
     phases.push({
+      title: "Touch-down: live in your folder",
+      status: touchdownDir ? "built" : "queued",
+      level: 6,
+      desc: "Level 6 — touch-down. Connect a folder in Settings > Your folder; my five plain files live there, yours to read and edit. This is the moment the seed lands on your machine."
+    });
+    phases.push({
       title: "It becomes a harness",
       status: "queued",
-      level: 6,
-      desc: "Level 6 — it grows itself, after touch-down to your folder. The end goal — a harness that keeps growing, adopting new capabilities as you need them, all yours. The file is the seed; the harness is what it grows into."
+      level: 7,
+      desc: "Level 7 — it grows itself, after touch-down to your folder. The end goal — a harness that keeps growing, adopting new capabilities as you need them, all yours. The file is the seed; the harness is what it grows into."
     });
     return phases;
   }
@@ -3103,7 +3111,7 @@
     }
     if (idx < 0) return null;
     var ph = phases[idx];
-    if (ph.level === 6 && !(typeof touchdownDir !== "undefined" && touchdownDir)) {
+    if (ph.level >= 6 && !(typeof touchdownDir !== "undefined" && touchdownDir)) {
       say("Not a harness yet — touch-down comes first. Connect a folder in Settings > Your folder (or export as zip on mobile), then this stage can build for real.", "bot");
       return null;
     }
@@ -3150,7 +3158,7 @@
     }
     if (ph.level === 5) {
       startAwayTimer();
-      say("Level 5 — the brief refreshes on its own clock now, while this tab is open. True away-work — briefs and reminders that fire while you are gone — comes with the harness.", "bot");
+      say("Level 5 — brief timer on while this tab is open. It currently shows date + your wants only. Tell me what your brief should contain — news topics, calendar, reminders, projects — and I will build that version. Away-work comes with the harness.", "bot");
     }
     if (ph.kind === "breakout") {
       // The breakout moment: the file stops being a build and starts doing
@@ -3428,7 +3436,7 @@
       say("Reminder set " + whenLabel + ". I will remind you here while this tab is open — real background reminders come with the harness.", "bot");
       return true;
     }
-    if (/^(keep going|carry on|go on|continue|build|next|yes|yeah|yep|do it|go(?! to (?:stage|level)))\b/i.test(t)) {
+    if (/^(keep going|keep building|carry on|go on|continue|build|next|yes|yeah|yep|do it|go(?! to (?:stage|level)))\b/i.test(t)) {
       var builtPh = buildNextPhase();
       if (builtPh) { say(phaseBuiltMessage(builtPh), "bot"); }
       else { say("Everything on the roadmap is built.", "bot"); }
