@@ -23,7 +23,13 @@ const files = ["agent.md","memories.md","user.md","rules.md","worklog.md"];
 // cloning a ?X-Amz-Credential=… URL. Prefixed credential/signature, the
 // access-key-id forms, and code/assertion with a cred prefix now count;
 // bare code/monkey/keyboard stay benign.
-const CRED_PARAM="(?:[a-z]+[-_.+ ]){0,3}(?:token|secret|key|password|passwd|pwd|passphrase)(?:[-_.+ ][a-z]+){0,2}|(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|(?:access|refresh|id|auth|private|oauth|bearer|csrf)?[-_.+ ]?token|(?:client|api|consumer|app|shared|webhook)?[-_.+ ]?secret|auth|authorization|bearer|oauth|jwt|session(?:[-_.+ ]?id)?|cookie|(?:[a-z]+[-_.+ ]){0,3}(?:credentials?|signature)|sig|(?:aws|google)?[-_.+ ]?access[-_.+ ]?(?:key[-_.+ ]?)?id|(?:auth|verification|one[-_.+ ]?time|otp|totp|mfa|login|security|confirmation|reset)[-_.+ ]?code|client[-_.+ ]?assertion|(?:access|refresh|id|auth|private|oauth|bearer|csrf|client|api|consumer|app|shared|webhook|signing|master|encryption|ssh|db)(?:Token|Secret|Key|Password)|accessKeyId|authCode|verificationCode|clientAssertion";
+// Cred-federation trust: federation/PKCE/device-flow params matched no
+// alternative — SAMLResponse/saml_response/SAMLart, code_verifier,
+// device_code/user_code, bare otp/passcode/csrf/xsrf, CAS ticket, bare
+// assertion — config/gate/lock echoed them and adopt cloned a
+// ?SAMLResponse=… URL with the secret in the clone dirname. They now
+// strip/refuse; ticket_id/monkey/keyboard stay benign.
+const CRED_PARAM="(?:[a-z]+[-_.+ ]){0,3}(?:token|secret|key|password|passwd|pwd|passphrase)(?:[-_.+ ][a-z]+){0,2}|(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|(?:access|refresh|id|auth|private|oauth|bearer|csrf)?[-_.+ ]?token|(?:client|api|consumer|app|shared|webhook)?[-_.+ ]?secret|auth|authorization|bearer|oauth|jwt|session(?:[-_.+ ]?id)?|cookie|(?:[a-z]+[-_.+ ]){0,3}(?:credentials?|signature)|sig|(?:aws|google)?[-_.+ ]?access[-_.+ ]?(?:key[-_.+ ]?)?id|(?:auth|verification|one[-_.+ ]?time|otp|totp|mfa|login|security|confirmation|reset|device|user)[-_.+ ]?code|client[-_.+ ]?assertion|(?:access|refresh|id|auth|private|oauth|bearer|csrf|client|api|consumer|app|shared|webhook|signing|master|encryption|ssh|db)(?:Token|Secret|Key|Password)|accessKeyId|authCode|verificationCode|clientAssertion|saml[-_.+ ]?(?:response|art|assertion)|code[-_.+ ]?verifier|otp|totp|passcode|csrf|xsrf|ticket|assertion";
 // Home trust: a planted symlink in the touch-down folder must not turn
 // brief/config/remind/watch into writes outside the home, or memory/
 // chat//api/files into reads of outside files. Core home files are
