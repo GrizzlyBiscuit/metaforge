@@ -856,9 +856,16 @@ function lockPath(dir){return join(dir,"plugins.lock");}
 // and id_token (OAuth), session/session_id, bearer, private_key — and
 // the ;-separator some servers parse like &. All echoed through config
 // print/init, gate detail and lock list, and adopt accepted them.
-const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_]?key|key|(?:access|refresh|id|auth)?[-_]?token|auth|authorization|bearer|session(?:[-_]?id)?|cookie|private[-_]?key|credentials?|password|passwd|secret|client[-_]?secret|signature|sig|x-amz-signature";
+// Cred-fragment trust: OAuth implicit flow puts the token in a
+// slash-fragment (#/access_token=...), so the param name arrived as
+// "/access_token" and never matched; dotted names (api.key=) likewise
+// echoed through config/gate/lock and adopt baked the secret into the
+// clone dirname. Names are normalized (decoded, trimmed, leading
+// slashes dropped) and dots count as separators like - and _.
+const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_.]?key|key|(?:access|refresh|id|auth)?[-_.]?token|auth|authorization|bearer|session(?:[-_.]?id)?|cookie|private[-_.]?key|credentials?|password|passwd|secret|client[-_.]?secret|signature|sig|x-amz-signature";
 function credParam(name){
   let n=String(name||""); try{n=decodeURIComponent(n);}catch{}
+  n=n.trim().replace(/^\/+/,"");
   return new RegExp("^(?:"+CRED_PARAM+")$","i").test(n);
 }
 function stripCredParams(url){
@@ -879,7 +886,7 @@ function credInUrl(url){
 }
 function scrubCreds(t){return String(t??"")
   .replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g,"$1")
-  .replace(new RegExp("([?&#;](?:"+CRED_PARAM+")=)[^&;\\s#]*","gi"),"$1");}
+  .replace(new RegExp("([?&#;]\\/?(?:"+CRED_PARAM+")=)[^&;\\s#]*","gi"),"$1");}
 function stripCredUrl(url){
   return stripCredParams(String(url||"").replace(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/,
     (m,scheme,user)=>["http","https"].includes(scheme.toLowerCase())
