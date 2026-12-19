@@ -440,7 +440,10 @@ function loadCfg(dir){
     merged.gitea={url:capStr(gitea.url,500)||def.gitea.url,tokenEnv:capStr(gitea.tokenEnv,100)||def.gitea.tokenEnv,repo:capStr(gitea.repo,200)};
     merged.plugins={enabled:(strList(obj(user.plugins).enabled)??[]).slice(0,500).map(t=>capStr(t,200))};
     const budget=Number(obj(user.improve).maxAdmittedPerDay);
-    merged.improve={maxAdmittedPerDay:Number.isFinite(budget)&&budget>=0?budget:3};
+    // Budget trust: metaforge.json is proposer/plugin-adjacent writable,
+    // so the recursion budget it names is clamped — an unbounded value
+    // would let a tampered config admit unlimited self-improvements.
+    merged.improve={maxAdmittedPerDay:Number.isFinite(budget)&&budget>=0?Math.min(10,Math.floor(budget)):3};
     return merged;
   }catch{return def;}
 }
@@ -729,6 +732,15 @@ const sha256=b=>createHash("sha256").update(b).digest("hex");
 function assertLogBounded(dir){
   if(fileTooBig(join(dir,"improvements","log.jsonl"),HOME_MAX))
     throw new Error("refused: improvements/log.jsonl is over "+HOME_MAX+" bytes — not read or appended; rotate or shrink it by hand first");}
+// Log-preflight trust: every decide branch mutates state (status,
+// roadmap, target) before improveLog appends, so a symlinked/oversize
+// log or linked improvements/ folder must refuse BEFORE any mutation —
+// otherwise approve/deny/rollback half-applies and can never retry.
+function assertLogWritable(dir){
+  if(existsSync(join(dir,"improvements"))&&!homeDirOk(dir,"improvements"))
+    throw new Error("refused: improvements is not a real folder in the home — replace the link with the real folder");
+  assertRegular(join(dir,"improvements","log.jsonl"),"improve log");
+  assertLogBounded(dir);}
 function improveLog(dir,ev){assertHomeDir(dir,"improvements");
   assertRegular(join(dir,"improvements","log.jsonl"),"improve log");
   assertLogBounded(dir);
@@ -743,7 +755,7 @@ function admittedToday(dir){assertLogBounded(dir);
       if(e&&e.event==="admitted"&&typeof e.at==="string"&&e.at.slice(0,10)===today)n++;}
     return n;}catch{return 0;}}
 function improveProposeFileInner(dir,target,candidatePath,reason){
-  assertLogBounded(dir);
+  assertLogWritable(dir);
   assertImproveTarget(dir,target);
   if(!candidatePath)throw new Error("usage: improve <dir> propose-file <target> <candidatePath> [reason]");
   assertRegular(candidatePath,"candidate");
@@ -763,7 +775,7 @@ function improveProposeFileInner(dir,target,candidatePath,reason){
   console.log(JSON.stringify(rec,null,2)); return rec;
 }
 function improveDecideInner(dir,id,decision){
-  assertLogBounded(dir);
+  assertLogWritable(dir);
   const list=loadProposals(dir); const p=list.find(x=>x.id===id);
   if(!p)throw new Error("no proposal "+id);
   if(decision==="deny"){ if(p.status!=="proposed")throw new Error(id+" is "+p.status+", not proposed");
