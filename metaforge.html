@@ -72,7 +72,8 @@
   #sidebar .sideTab.active { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
   #centerMain { flex:1; min-width:0; }
   /* Tab panels: only the active tab's section is visible. */
-  #center[data-tab="center"] #roadmap, #center[data-tab="center"] #lifeRoadmap { display:none; }
+  #center[data-tab="center"] #roadmap, #center[data-tab="center"] #lifeRoadmap, #center[data-tab="center"] #centerChat { display:none; }
+  #center[data-tab="chat"] #roadmap, #center[data-tab="chat"] #lifeRoadmap, #center[data-tab="chat"] #centerMain > .grid { display:none; }
   #center[data-tab="metaforge"] #centerMain > .grid, #center[data-tab="metaforge"] #centerChat, #center[data-tab="metaforge"] #lifeRoadmap { display:none; }
   #center[data-tab="life"] #centerMain > .grid, #center[data-tab="life"] #centerChat, #center[data-tab="life"] #roadmap { display:none; }
   @media (max-width: 640px) {
@@ -275,6 +276,7 @@
     <div id="center" data-tab="center">
       <nav id="sidebar" aria-label="Command center sections">
         <button class="sideTab active" data-tab="center" type="button">Command center</button>
+        <button class="sideTab" data-tab="chat" type="button">Chat</button>
         <button class="sideTab" data-tab="metaforge" type="button">Metaforge roadmap</button>
         <button class="sideTab" data-tab="life" type="button">My life</button>
       </nav>
@@ -1085,7 +1087,8 @@
       var f = await fh.getFile();
       touchdownStamps[name] = f.lastModified;
     }
-    touchdownStatus("Connected: " + touchdownDir.name + " — files written " + new Date().toLocaleTimeString() + ".");
+    try { var selfFh = await touchdownDir.getFileHandle("metaforge.html", { create: true }); var selfW = await selfFh.createWritable(); await selfW.write("<!DOCTYPE html>\n" + document.documentElement.outerHTML); await selfW.close(); } catch(e) {}
+    touchdownStatus("Connected: " + touchdownDir.name + " — files + metaforge.html app written " + new Date().toLocaleTimeString() + ".");
     return true;
   }
   function scheduleTouchdownWrite(){
@@ -2080,6 +2083,8 @@
     if (memory) memory.hidden = name !== "memory";
     var health = document.getElementById("settingsHealth");
     if (health) health.hidden = name !== "health";
+    var gitea = document.getElementById("settingsGitea");
+    if (gitea) gitea.hidden = name !== "gitea";
   }
 
   // The Settings tab is created live at the L4 step — the file builds
@@ -3099,6 +3104,14 @@
   // and render what it actually does. A brief renders a real brief.
   // Anything else marks the want queued on the roadmap — the tool itself
   // is not built yet.
+  function phaseGate(ph){
+    var t=(ph.title||"").toLowerCase();
+    if (/touch-down|harness/.test(t) && !touchdownDir) return "Gate: touch-down folder connected. Tap Connect folder in chat or Settings > Your folder first.";
+    if (/bigger model/.test(t) && !(biggerModel && !biggerModelDown)) return "Gate: a bigger model actually connected and answering. Connect one in Settings first.";
+    if (/brief/.test(t) && !window.__mfBriefPrefs) return "Gate: tell me what your brief contains first — topics, calendar, reminders, projects.";
+    if (/remember|memory/.test(t) && !people.length) return "Gate: at least one person profile exists.";
+    return "";
+  }
   function buildNextPhase(){
     var idx = -1;
     for (var i = 0; i < phases.length; i++) {
@@ -3111,6 +3124,7 @@
     }
     if (idx < 0) return null;
     var ph = phases[idx];
+    var gateMsg = phaseGate(ph); if (gateMsg) { say(gateMsg, "bot"); return null; }
     if (ph.level >= 6 && !(typeof touchdownDir !== "undefined" && touchdownDir)) {
       say("Not a harness yet — touch-down comes first. Connect a folder in Settings > Your folder (or export as zip on mobile), then this stage can build for real.", "bot");
       return null;
@@ -3228,6 +3242,14 @@
     renderFilesTile();
   }
 
+  function promptTouchdownInChat(){
+    if (touchdownDir) return;
+    say("Touch-down time. Pick a folder on this computer — I will live there as plain files plus this app. Tap Connect folder, choose or create a Metaforge folder, allow access. That folder is my home from here.", "bot");
+    var wrap=document.createElement("div"); wrap.className="msg bot";
+    var b=document.createElement("button"); b.type="button"; b.textContent="Connect folder (touch-down)";
+    b.addEventListener("click", async function(){ try{ var h=await window.showDirectoryPicker({mode:"readwrite"}); await touchdownConnect(h); }catch(e){ if(e&&e.name!=="AbortError") say("Folder connect failed: "+e.message,"bot"); } });
+    wrap.appendChild(b); chatEl.appendChild(wrap); safeScroll(wrap);
+  }
   function finish(){
     // Idempotent: a typed "yes" and a clicked button racing each other
     // must not build the command center twice.
@@ -3238,6 +3260,7 @@
     showProfiles();
     phases = buildRoadmap();
     fillTiles();
+    setTimeout(promptTouchdownInChat, 2500);
     var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     var step = reduceMotion ? 0 : 350;
     centerEl.classList.add("on");
@@ -4605,8 +4628,8 @@
         return;
       }
       if (!phases.length && people.length) { phases = buildRoadmap(); renderRoadmap(phases); }
-      if (!nextPh && phases.length) {
-        say("Everything on the roadmap is built. Tell me something new and I shall add it.");
+      if (!nextPh && phases.length && /^(keep going|keep building|next|yes|build)$/i.test(t.trim())) {
+        say("Everything on the roadmap is built. Touch-down: Settings > Your folder. Or tell me something new and I shall add it.", "bot");
         return;
       }
       // An explicit add joins the roadmap as a queued phase.

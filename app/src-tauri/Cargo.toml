@@ -1,0 +1,18 @@
+[package]
+name = "metaforge-app"
+version = "0.1.0"
+description = "Metaforge Phase 5 desktop shell: a view on the touch-down folder, never the state owner"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Desktop-only scaffold: no [lib] / mobile entry points. If mobile ever
+# matters, split run() into src/lib.rs per the Tauri v2 template.

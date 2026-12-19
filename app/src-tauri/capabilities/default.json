@@ -1,0 +1,1 @@
+{"$schema":"../gen/schemas/desktop-schema.json","description":"Main window: core defaults plus the folder picker. The app's own commands (folder open, fs read/write, model proxy) are registered in main.rs and path-guarded there.","identifier":"default","permissions":["core:default","dialog:default"],"windows":["main"]}

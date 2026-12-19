@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Metaforge</title>
+<style>
+  :root { color-scheme: dark light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #8884; flex-wrap: wrap; }
+  header strong { font-size: 15px; }
+  #folderPath { opacity: .75; word-break: break-all; }
+  #status { padding: 8px 12px; opacity: .85; }
+  #status:empty { display: none; }
+  button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid #8888; background: transparent; cursor: pointer; }
+  iframe { flex: 1; width: 100%; border: 0; }
+  iframe[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Metaforge</strong>
+  <button id="openBtn" type="button">Open touch-down folder…</button>
+  <button id="reloadBtn" type="button" hidden>Reload app</button>
+  <span id="folderPath">No folder open.</span>
+</header>
+<div id="status">Pick the folder Metaforge touched down into. This shell is only a window on that folder — the plain files in it are the harness, and they stay yours with or without this app.</div>
+<iframe id="app" title="Metaforge" hidden></iframe>
+
+<script>
+"use strict";
+// Bootstrap shell. Its whole job: open a touch-down folder, load the
+// folder's own metaforge.html into the frame, and hand the seed a bridge
+// (window.__METAFORGE_TAURI__) for guarded folder reads/writes and the
+// model proxy. No state lives here; reload this page and nothing is lost.
+const invoke = window.__TAURI__ && window.__TAURI__.core.invoke;
+const openBtn = document.getElementById("openBtn");
+const reloadBtn = document.getElementById("reloadBtn");
+const folderPathEl = document.getElementById("folderPath");
+const statusEl = document.getElementById("status");
+const frame = document.getElementById("app");
+
+function say(text) { statusEl.textContent = text || ""; }
+
+const bridge = {
+  folderInfo: () => invoke("get_touchdown_folder"),
+  listFiles: () => invoke("list_touchdown_files"),
+  readFile: (relPath) => invoke("read_touchdown_file", { relPath }),
+  writeFile: (relPath, contents) => invoke("write_touchdown_file", { relPath, contents }),
+  // request: { baseUrl, path, body?, apiKey? } -> { status, body }
+  // baseUrl is whatever OpenAI-compatible server the user configured
+  // (Ollama, LM Studio, llama.cpp, a hosted endpoint, ...). The shell
+  // stores neither the URL nor the key; the seed owns that config.
+  modelProxy: (request) => invoke("model_proxy", { request }),
+};
+
+async function loadApp(info) {
+  folderPathEl.textContent = info.path;
+  reloadBtn.hidden = false;
+  const missing = info.files.filter((f) => !f.exists).map((f) => f.name);
+  if (!info.has_app) {
+    frame.hidden = true;
+    say("That folder has no metaforge.html yet. Touch down first: open the seed in a browser, connect this folder there (touch-down writes the app in), or copy metaforge.html into the folder. Then Reload app."
+      + (missing.length ? " Also missing: " + missing.join(", ") + "." : ""));
+    return;
+  }
+  let html;
+  try {
+    html = await invoke("read_touchdown_file", { relPath: "metaforge.html" });
+  } catch (e) {
+    say("Could not read metaforge.html from the folder: " + e);
+    return;
+  }
+  say(missing.length
+    ? "Folder open. Note: " + missing.join(", ") + " not present yet — touch-down creates them."
+    : "");
+  // srcdoc keeps the frame same-origin with this shell, which is what
+  // lets us inject the bridge below. The seed is a single self-contained
+  // file, so it needs no relative assets. (The shell also serves the
+  // folder read-only at metaforge://localhost/ for anything that wants
+  // a real URL instead.)
+  frame.hidden = false;
+  frame.srcdoc = html;
+}
+
+frame.addEventListener("load", () => {
+  try {
+    if (frame.contentWindow) frame.contentWindow.__METAFORGE_TAURI__ = bridge;
+  } catch (e) { /* frame navigated away; bridge re-injects on next load */ }
+});
+
+openBtn.addEventListener("click", async () => {
+  if (!invoke) { say("Tauri bridge unavailable — this page must run inside the Metaforge app."); return; }
+  try {
+    const info = await invoke("pick_touchdown_folder");
+    if (info) await loadApp(info); // null = picker cancelled, keep current folder
+  } catch (e) {
+    say("Could not open that folder: " + e);
+  }
+});
+
+reloadBtn.addEventListener("click", async () => {
+  try {
+    const info = await invoke("get_touchdown_folder");
+    if (info) await loadApp(info);
+  } catch (e) {
+    say("Reload failed: " + e);
+  }
+});
+
+(async () => {
+  if (!invoke) { say("Tauri bridge unavailable — this page must run inside the Metaforge app."); return; }
+  try {
+    const info = await invoke("get_touchdown_folder");
+    if (info) await loadApp(info);
+  } catch (e) {
+    say("Startup check failed: " + e);
+  }
+})();
+</script>
+</body>
+</html>
