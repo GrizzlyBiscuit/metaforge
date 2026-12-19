@@ -1743,6 +1743,7 @@
   // confirms has finished displaying. presentSummary sets this flag;
   // pumpSay shows the button when the say queue drains.
   var confirmButtonPending = false;
+  function safeScroll(el){ try{ if(el&&el.scrollIntoView) el.scrollIntoView({block:'nearest'}); }catch(e){} }
   function say(text, who){
     who = who || "bot";
     if (who === "bot") {
@@ -1754,7 +1755,7 @@
     d.className = "msg " + who;
     d.textContent = text;
     chatEl.appendChild(d);
-    d.scrollIntoView({block:"nearest"});
+    safeScroll(d);
   }
   function pumpSay(){
     if (saying || !sayQueue.length) {
@@ -1779,7 +1780,7 @@
     t.setAttribute("aria-label", "Metaforge is thinking");
     t.innerHTML = "<span></span><span></span><span></span>";
     chatEl.appendChild(t);
-    t.scrollIntoView({block:"nearest"});
+    safeScroll(t);
     setTimeout(function(){
       t.remove();
       var d = document.createElement("div");
@@ -1799,7 +1800,7 @@
       // The confirm button belongs under the latest message too, so a
       // later bot message never lands below it.
       if (confirmBtnWrap) chatEl.appendChild(confirmBtnWrap);
-      d.scrollIntoView({block:"nearest"});
+      safeScroll(d);
       saying = false;
       pumpSay();
     }, delay);
@@ -2333,7 +2334,7 @@
     });
     setupChipsWrap.appendChild(row);
     chatEl.appendChild(setupChipsWrap);
-    setupChipsWrap.scrollIntoView({ block: "nearest" });
+    safeScroll(setupChipsWrap);
   }
   function hideSetupChips(){
     if (setupChipsWrap) { setupChipsWrap.remove(); setupChipsWrap = null; }
@@ -2393,6 +2394,8 @@
   // name question is skipped later; anything else gets a model reply
   // first, then the theme question — it is not dropped silently.
   async function handleSetupFirst(t){
+    var v0=(t||"").trim().toLowerCase();
+    if (v0==="dark"||v0==="light"||v0==="skip") { setupState="theme"; await handleSetupChoice(t); return; }
     var m = (t || "").match(/(?:my name is|i'?m|call me)\s+([A-Za-z][A-Za-z '\-]{1,29})/i);
     var named = false;
     if (m) {
@@ -3137,7 +3140,7 @@
     }
     if (ph.level === 4) {
       var biggerModelTile = document.getElementById("biggerModelTile");
-      if (biggerModelTile) { biggerModelTile.classList.add("on"); biggerModelTile.scrollIntoView({ block: "nearest" }); }
+      if (biggerModelTile) { biggerModelTile.classList.add("on"); safeScroll(biggerModelTile); }
       say("Level 4 — the bigger-model tile is ready. The free cloud model is Pollinations — no key, no signup. Pick a model and hit Connect; the small model stays the brain until then.", "bot");
       onL4Built();
     }
@@ -3263,7 +3266,7 @@
     // Keep the build in view: the roadmap and tiles are the visual payoff,
     // and the chat's scroll-into-view would otherwise pull the eye to the
     // bottom while the center is still assembling above it.
-    centerEl.scrollIntoView({ block: "start" });
+    safeScroll(centerEl);
   }
 
   // A tone or about line is written the moment it is volunteered —
@@ -3814,7 +3817,7 @@
     b.addEventListener("click", function(){ hideConfirmButton(); finish(); });
     confirmBtnWrap.appendChild(b);
     chatEl.appendChild(confirmBtnWrap);
-    confirmBtnWrap.scrollIntoView({ block: "nearest" });
+    safeScroll(confirmBtnWrap);
   }
   function hideConfirmButton(){
     if (confirmBtnWrap) { confirmBtnWrap.remove(); confirmBtnWrap = null; }
@@ -4014,7 +4017,7 @@
     rowBtn.appendChild(skipBtn);
     wantChipsWrap.appendChild(rowBtn);
     chatEl.appendChild(wantChipsWrap);
-    wantChipsWrap.scrollIntoView({ block: "nearest" });
+    safeScroll(wantChipsWrap);
   }
   function updateChipsConfirm(){
     if (!wantChipsWrap) return;
@@ -4127,7 +4130,7 @@
     skipBtn.addEventListener("click", skipLife);
     lifeSkipWrap.appendChild(skipBtn);
     chatEl.appendChild(lifeSkipWrap);
-    lifeSkipWrap.scrollIntoView({ block: "nearest" });
+    safeScroll(lifeSkipWrap);
   }
   function hideLifeSkip(){
     if (lifeSkipWrap) { lifeSkipWrap.remove(); lifeSkipWrap = null; }
@@ -4748,7 +4751,8 @@
     sendBtn.disabled = true;
     inputEl.placeholder = "Loading the small model…";
     setModelStatus("loading");
-    loadSmallModel().then(function(ok){
+    var loadTimeout = new Promise(function(res){ setTimeout(function(){ res(false); }, 20000); });
+    Promise.race([loadSmallModel(), loadTimeout]).then(function(ok){
       if (booted) return;
       booted = true;
       if (ok || model || biggerModel) { startOnboarding(); }
