@@ -862,10 +862,10 @@ function lockPath(dir){return join(dir,"plugins.lock");}
 // echoed through config/gate/lock and adopt baked the secret into the
 // clone dirname. Names are normalized (decoded, trimmed, leading
 // slashes dropped) and dots count as separators like - and _.
-const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_.]?key|key|(?:access|refresh|id|auth)?[-_.]?token|auth|authorization|bearer|session(?:[-_.]?id)?|cookie|private[-_.]?key|credentials?|password|passwd|secret|client[-_.]?secret|signature|sig|x-amz-signature";
+const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|key|(?:access|refresh|id|auth)?[-_.+ ]?token|auth|authorization|bearer|session(?:[-_.+ ]?id)?|cookie|private[-_.+ ]?key|credentials?|password|passwd|secret|client[-_.+ ]?secret|signature|sig|x-amz-signature";
 function credParam(name){
   let n=String(name||""); try{n=decodeURIComponent(n);}catch{}
-  n=n.trim().replace(/^\/+/,"");
+  n=n.trim().split("?").pop().replace(/^\/+/,"");
   return new RegExp("^(?:"+CRED_PARAM+")$","i").test(n);
 }
 function stripCredParams(url){
@@ -879,18 +879,18 @@ function stripCredParams(url){
 }
 function credInUrl(url){
   const s=String(url||"");
-  const m=s.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/);
-  if(m&&(m[2].includes(":")||["http","https"].includes(m[1].toLowerCase())))return true;
-  if(!/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(s))return false;
+  const m=s.match(/^(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\/([^/@]*)@/);
+  if(m&&(m[2].includes(":")||!m[1]||["http","https"].includes(m[1].toLowerCase())))return true;
+  if(!/^(?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\//.test(s))return false;
   return stripCredParams(s)!==s;
 }
 function scrubCreds(t){return String(t??"")
-  .replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g,"$1")
+  .replace(/((?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\/)[^/@\s]*@/g,"$1")
   .replace(new RegExp("([?&#;]\\/?(?:"+CRED_PARAM+")=)[^&;\\s#]*","gi"),"$1");}
 function stripCredUrl(url){
-  return stripCredParams(String(url||"").replace(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/,
-    (m,scheme,user)=>["http","https"].includes(scheme.toLowerCase())
-      ? scheme+"://" : scheme+"://"+user.split(":")[0]+"@"));
+  return stripCredParams(String(url||"").replace(/^(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\/([^/@]*)@/,
+    (m,scheme,user)=>!scheme||["http","https"].includes(scheme.toLowerCase())
+      ? (scheme?scheme+":":"")+"//" : scheme+"://"+user.split(":")[0]+"@"));
 }
 // Lock trust: plugins.lock is proposer/plugin-adjacent writable, and its
 // entries drive path joins (repos/<name>), enable, and panel serving — so
