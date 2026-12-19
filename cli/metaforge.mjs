@@ -8,7 +8,15 @@ const files = ["agent.md","memories.md","user.md","rules.md","worklog.md"];
 // Cred param names, defined before the early touchdown/smoke/classify/
 // memory dispatch — classify calls credInUrl there, and a const defined
 // with the adopt code below was still in its TDZ (classify always threw).
-const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|key|(?:access|refresh|id|auth|private)?[-_.+ ]?token|auth|authorization|bearer|session(?:[-_.+ ]?id)?|cookie|(?:private|secret|access|auth)[-_.+ ]?key|credentials?|password|passwd|pwd|passphrase|secret|(?:client|api)[-_.+ ]?secret|signature|sig|x-amz-signature";
+// Cred-compound trust: enumerated names missed the compound forms real
+// providers use — oauth_token/bearer_token/csrf_token, webhook_secret/
+// consumer_secret, signing_key/master_key/encryption_key/ssh_key,
+// db_password, aws_secret_access_key, bare jwt/oauth — and adopt even
+// tried to clone a ?oauth_token= URL with the secret in the repo path.
+// A cred word (token/secret/key/password/…) with up to three separated
+// prefix segments and up to two suffix segments is a cred param; the
+// separator requirement keeps monkey/keyboard/author/api-version benign.
+const CRED_PARAM="(?:[a-z]+[-_.+ ]){0,3}(?:token|secret|key|password|passwd|pwd|passphrase)(?:[-_.+ ][a-z]+){0,2}|(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|(?:access|refresh|id|auth|private|oauth|bearer|csrf)?[-_.+ ]?token|(?:client|api|consumer|app|shared|webhook)?[-_.+ ]?secret|auth|authorization|bearer|oauth|jwt|session(?:[-_.+ ]?id)?|cookie|credentials?|signature|sig|x-amz-signature";
 // Home trust: a planted symlink in the touch-down folder must not turn
 // brief/config/remind/watch into writes outside the home, or memory/
 // chat//api/files into reads of outside files. Core home files are
@@ -750,7 +758,7 @@ function assertLogBounded(dir){
 // otherwise approve/deny/rollback half-applies and can never retry.
 function assertLogWritable(dir){
   if(existsSync(join(dir,"improvements"))&&!homeDirOk(dir,"improvements"))
-    throw new Error("refused: improvements is not a real folder in the home — replace the link with the real folder");
+    throw new Error("refused: improvements is a symlink or not a real folder in the home — replace the link with the real folder");
   assertRegular(join(dir,"improvements","log.jsonl"),"improve log");
   assertLogBounded(dir);}
 function improveLog(dir,ev){assertHomeDir(dir,"improvements");
