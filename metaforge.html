@@ -217,7 +217,7 @@
 <body>
 <div class="wrap">
   <p id="downloadBar" style="margin:12px 0"><a href="/files/metaforge.html" download="metaforge.html" style="display:inline-block;background:var(--accent);color:var(--on-accent,#fff);padding:10px 16px;border-radius:10px;text-decoration:none;font-weight:700">Download Metaforge (single HTML file)</a> <span class="hint">Open the downloaded file — it works on its own, and touch-down connects it to a folder.</span></p>
-  <script>if(location.protocol==="file:"){var db=document.getElementById("downloadBar");if(db)db.style.display="none";}</script>
+  <script>if(location.protocol==="file:"||location.protocol==="content:"){var db=document.getElementById("downloadBar");if(db)db.style.display="none";}</script>
   <div class="scroll" id="scrollArea">
     <div class="theme-bar">
       <button id="themeToggle" class="ghost" type="button">Dark mode</button>
@@ -505,7 +505,7 @@
   // it locally). From file:// the user already has the file, so the link
   // becomes wording that says how to share it instead.
   var downloadWrapEl = document.getElementById("downloadFileWrap");
-  if (downloadWrapEl && location.protocol === "file:") {
+  if (downloadWrapEl && (location.protocol === "file:" || location.protocol === "content:")) {
     var shareNote = document.createElement("span");
     shareNote.textContent = "You are running the downloaded file — to share it, send this file to someone.";
     downloadWrapEl.replaceWith(shareNote);
@@ -3521,7 +3521,7 @@
     // everyone is training for anything, and the branch follows what
     // the user actually says (work, education, hobbies, health, money,
     // family, goals).
-    if (onboard.lifeAnswers >= 2 && l.threads && l.threads.length >= 2) return true;
+    if (onboard.lifeAnswers >= 2) return true;
     return false;
   }
   function nextFact(){
