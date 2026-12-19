@@ -845,16 +845,39 @@ function lockPath(dir){return join(dir,"plugins.lock");}
 // (use a credential helper / ssh key instead), and a tampered lock's
 // credential URL is stripped on load so list/re-save cannot leak it.
 // A bare ssh/git user (ssh://git@host, git@host:path) is not a secret.
-function credInUrl(url){
-  const m=String(url||"").match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/);
-  if(!m)return false;
-  return m[2].includes(":")||["http","https"].includes(m[1].toLowerCase());
+// Query-cred trust: userinfo is not the only place a URL carries a
+// secret — ?api_key=/?token=/#access_token= echoed through config
+// print/init, gate detail, lock list, and adopt (which even baked it
+// into the clone dirname). Credential-named query/fragment params are
+// stripped at load and refused at adopt/classify; benign params
+// (?api-version=) survive. Keys belong in the named env var.
+function credParam(name){
+  let n=String(name||""); try{n=decodeURIComponent(n);}catch{}
+  return /^(api[-_]?key|key|token|access[-_]?token|auth|authorization|password|passwd|secret|client[-_]?secret|signature|sig|x-amz-signature)$/i.test(n);
 }
-function scrubCreds(t){return String(t??"").replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g,"$1");}
+function stripCredParams(url){
+  const s=String(url||"");
+  const cleanPart=part=>part.split("&").filter(kv=>kv&&!credParam(kv.split("=")[0])).join("&");
+  const [beforeHash,...hashParts]=s.split("#");
+  const [base,...queryParts]=beforeHash.split("?");
+  const query=queryParts.length?cleanPart(queryParts.join("?")):"";
+  const frag=hashParts.length?cleanPart(hashParts.join("#")):"";
+  return base+(query?"?"+query:"")+(frag?"#"+frag:"");
+}
+function credInUrl(url){
+  const s=String(url||"");
+  const m=s.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/);
+  if(m&&(m[2].includes(":")||["http","https"].includes(m[1].toLowerCase())))return true;
+  if(!/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(s))return false;
+  return stripCredParams(s)!==s;
+}
+function scrubCreds(t){return String(t??"")
+  .replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g,"$1")
+  .replace(/([?&#](?:api[-_]?key|key|token|access[-_]?token|auth|authorization|password|passwd|secret|client[-_]?secret|signature|sig|x-amz-signature)=)[^&\s#]*/gi,"$1");}
 function stripCredUrl(url){
-  return String(url||"").replace(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/,
+  return stripCredParams(String(url||"").replace(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/,
     (m,scheme,user)=>["http","https"].includes(scheme.toLowerCase())
-      ? scheme+"://" : scheme+"://"+user.split(":")[0]+"@");
+      ? scheme+"://" : scheme+"://"+user.split(":")[0]+"@"));
 }
 // Lock trust: plugins.lock is proposer/plugin-adjacent writable, and its
 // entries drive path joins (repos/<name>), enable, and panel serving — so
