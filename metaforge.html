@@ -2896,7 +2896,7 @@
       title: "It becomes a harness",
       status: "queued",
       level: 6,
-      desc: "Level 6 — it grows itself. The end goal — a harness that keeps growing, adopting new capabilities as you need them, all yours. The file is the seed; the harness is what it grows into."
+      desc: "Level 6 — it grows itself, after touch-down to your folder. The end goal — a harness that keeps growing, adopting new capabilities as you need them, all yours. The file is the seed; the harness is what it grows into."
     });
     return phases;
   }
@@ -3103,6 +3103,10 @@
     }
     if (idx < 0) return null;
     var ph = phases[idx];
+    if (ph.level === 6 && !(typeof touchdownDir !== "undefined" && touchdownDir)) {
+      say("Not a harness yet — touch-down comes first. Connect a folder in Settings > Your folder (or export as zip on mobile), then this stage can build for real.", "bot");
+      return null;
+    }
     ph.status = "built";
     // The next non-built phase becomes Next — flip its badge in place too.
     var promotedIdx = -1;
@@ -3158,7 +3162,7 @@
       say("From here on, you need only ask. Tell me what you would like done and I shall see to it — a brief, a reminder, the next phase.", "bot");
     }
     if (built === phases.length) {
-      say("Everything on this roadmap is built and running. What grows next?", "bot");
+      say("Everything on this roadmap is built and running. Next options: add a plugin, connect a bigger model, or tell me a new tool and I will queue it.", "bot");
     }
     if (/brief/i.test(ph.title)) {
       renderBrief();
@@ -3436,7 +3440,7 @@
     }
     if (/roadmap|what'?s (left|next)|status/i.test(lower)) {
       var left = phases.filter(function(p){ return p.status !== "built"; });
-      if (!left.length) { say("Everything on the roadmap is built. What grows next?", "bot"); }
+      if (!left.length) { say("Everything on the roadmap is built. Next options: plugins, bigger model, daily brief — or name a new tool.", "bot"); }
       else { say("Still to come: " + left.map(function(p){ return p.title; }).join(" · ") + ".", "bot"); }
       return true;
     }
@@ -4358,8 +4362,13 @@
         else await handleSetupChoice(t);
         return;
       }
+      if (isSkip(t)) {
+        people.push({ name: "You", want: "", tone: "", about: "", life: { work: "", training: "", money: "", notes: [], threads: [] } });
+        onboard.names.push("You"); pendingIndex = pendingCount; state = "wants";
+        say(onboardingQuestion(), "bot"); showWantChips(); return;
+      }
       var names = splitNames(t);
-      if (!names.length) { say("And the name?"); return; }
+      if (!names.length) { say("A name, or tap Skip and I will call you You.", "bot"); return; }
       var slots = pendingCount - pendingIndex;
       names.slice(0, slots).forEach(function(nm){
         people.push({ name: nm, want: "", tone: "", about: "", life: { work: "", training: "", money: "", notes: [], threads: [] } });
@@ -4552,7 +4561,7 @@
       if (buildIt && nextPh) {
         var builtPh = buildNextPhase();
         if (builtPh) {
-          say(phaseBuiltMessage(builtPh) + " The roadmap shows it. What shall I build next?");
+          say(phaseBuiltMessage(builtPh) + " The roadmap shows it. Next up is the following queued phase — say yes to build it, name another phase, or add something new.");
           return;
         }
       }
@@ -4569,7 +4578,7 @@
         if (targetPh.status === "built") { say("Stage " + target + " — " + targetPh.title + " — is already built.", "bot"); return; }
         var guardS = 0;
         while (targetPh.status !== "built" && guardS++ < 20) { if (!buildNextPhase()) break; }
-        say("Stage " + target + " — " + targetPh.title + " — is built and live. The roadmap shows it. What shall I build next?", "bot");
+        say("Stage " + target + " — " + targetPh.title + " — is built and live. The roadmap shows it. Next queued phase follows — say yes, name another, or add something new.", "bot");
         return;
       }
       // Naming a phase builds it (or says it is already built) — it does
@@ -4584,7 +4593,7 @@
         if (namedPh.status === "built") { say(namedPh.title + " is already built.", "bot"); return; }
         var guardN = 0;
         while (namedPh.status !== "built" && guardN++ < 20) { if (!buildNextPhase()) break; }
-        say(phaseBuiltMessage(namedPh) + " The roadmap shows it. What shall I build next?", "bot");
+        say(phaseBuiltMessage(namedPh) + " The roadmap shows it. Next up is the following queued phase — say yes to build it, name another phase, or add something new.", "bot");
         return;
       }
       if (!phases.length && people.length) { phases = buildRoadmap(); renderRoadmap(phases); }
