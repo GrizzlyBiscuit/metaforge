@@ -967,7 +967,37 @@
   // fetch() never times out on its own: a hung model server leaves the
   // Connect button disabled forever and the chat waiting on a reply that
   // never comes. Bound every model call.
+  // Native shell: model calls go through the bridge proxy, not fetch —
+  // a local model server without CORS headers is unreachable from a
+  // webview/file origin, and that was the whole point of the proxy.
+  // Only the allowlisted OpenAI-compatible endpoints route this way;
+  // everything else (GitHub, Gitea, Pollinations chat) stays direct.
+  async function nativeModelFetch(url, opts, ms){
+    var b = window.__METAFORGE_TAURI__;
+    if (!b || typeof b.modelProxy !== "function") return null;
+    var m = /^(https?:\/\/[^?#]+?)\/(models|chat\/completions|embeddings)\/?$/.exec(String(url));
+    if (!m) return null;
+    var headers = (opts && opts.headers) || {};
+    var auth = headers.Authorization || headers.authorization || "";
+    var body = null;
+    if (opts && opts.body) { try { body = JSON.parse(opts.body); } catch (e) { return null; } }
+    var req = { baseUrl: m[1], path: m[2] };
+    if (body !== null) req.body = body;
+    if (/^Bearer\s+/i.test(auth)) req.apiKey = auth.replace(/^Bearer\s+/i, "");
+    var proxied = b.modelProxy(req);
+    var timed = new Promise(function(_, reject){
+      setTimeout(function(){ reject(new Error("model server did not answer in " + Math.round(ms/1000) + "s")); }, ms);
+    });
+    var r = await Promise.race([proxied, timed]);
+    var text = (r && typeof r.body === "string") ? r.body : "";
+    var status = (r && r.status) || 0;
+    return { ok: status >= 200 && status < 300, status: status,
+      text: async function(){ return text; },
+      json: async function(){ return JSON.parse(text); } };
+  }
   async function fetchWithTimeout(url, opts, ms){
+    var native = await nativeModelFetch(url, opts, ms);
+    if (native) return native;
     var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
     var timer = null;
     if (ctrl) {
@@ -984,7 +1014,7 @@
   function downloadFile(name, content){
     try {
       var blob = new Blob([content], { type: "text/markdown" });
-      var url = URL.createObjectURL(blob);
+      var url = (URL.createObjectURL ? URL.createObjectURL(blob) : ''); if(!url) return;
       var a = document.createElement("a");
       a.href = url; a.download = name;
       document.body.appendChild(a);
@@ -1042,7 +1072,7 @@
   var touchdownWriteTimer = null;
   var touchdownExternalPending = false;
   var TOUCHDOWN_FILES = ["agent.md", "memories.md", "user.md", "rules.md", "worklog.md", "metaforge-state.json"];
-  function touchdownSupported(){ return typeof window.showDirectoryPicker === "function"; }
+  function touchdownSupported(){ return typeof window.showDirectoryPicker === "function" || !!window.__METAFORGE_TAURI__; }
   function touchdownStatus(text){
     var el = document.getElementById("folderStatus");
     if (el) el.textContent = text;
@@ -1077,9 +1107,10 @@
   async function touchdownWriteAll(){
     if (!touchdownDir || touchdownExternalPending) return false;
     var files = composeFiles();
-    files["metaforge-state.json"] = JSON.stringify(exportState(), null, 2);
-    for (var i = 0; i < TOUCHDOWN_FILES.length; i++) {
-      var name = TOUCHDOWN_FILES[i];
+    files["metaforge-state.json"] = JSON.stringify(exportState(), null, 2); files["ui.json"] = JSON.stringify({theme:document.documentElement.getAttribute("data-theme")||"dark",accent:getComputedStyle(document.documentElement).getPropertyValue("--accent"),layout:"command-center",chatTab:true},null,2);
+    var writeNames = TOUCHDOWN_FILES.concat(["ui.json"]);
+    for (var i = 0; i < writeNames.length; i++) {
+      var name = writeNames[i];
       var fh = await touchdownDir.getFileHandle(name, { create: true });
       var w = await fh.createWritable();
       await w.write(files[name]);
@@ -1139,7 +1170,7 @@
   async function touchdownConnect(handle){
     touchdownDir = handle;
     touchdownExternalPending = false;
-    touchdownRememberHandle(handle);
+    if (typeof handle.queryPermission === "function") touchdownRememberHandle(handle);
     var existing = await touchdownReadState();
     if (existing && Array.isArray(existing.people) && existing.people.length && !people.length) {
       importStateObj(existing);
@@ -1149,10 +1180,83 @@
     logWork("Touch-down: folder connected (" + handle.name + "); files live on disk.");
     say("Touch-down. My files now live in " + handle.name + " — plain files you can read and edit. Edit one and I will notice.", "bot");
   }
+
+  // --- Native shell bridge (Phase 5): window.__METAFORGE_TAURI__ ---
+  // The Tauri shell injects this on frame load, after these scripts run,
+  // so presence is polled, not assumed at init. The adapter speaks the
+  // same handle shape as File System Access; every touchdown path above
+  // (write-all, read-state, watch, plugin scan) runs unchanged.
+  function touchdownNativeBridge(){
+    var b = window.__METAFORGE_TAURI__;
+    return (b && typeof b.readFile === "function" && typeof b.writeFile === "function"
+      && typeof b.folderInfo === "function" && typeof b.listFiles === "function") ? b : null;
+  }
+  function touchdownNativeHandle(bridge, folderName){
+    var seen = {}, stamps = {};
+    function stamp(rel){ if (!stamps[rel]) stamps[rel] = 1000; return stamps[rel]; }
+    function fileHandle(rel){
+      return { kind: "file", name: rel.split("/").pop(),
+        getFile: async function(){
+          var content = await bridge.readFile(rel);
+          if (seen[rel] !== undefined && seen[rel] !== content) stamps[rel] = stamp(rel) + 10000;
+          seen[rel] = content;
+          var lm = stamp(rel);
+          return { text: async function(){ return content; }, lastModified: lm };
+        },
+        createWritable: async function(){
+          var buf = "";
+          return { write: async function(d){ buf += d; },
+                   close: async function(){ await bridge.writeFile(rel, buf); seen[rel] = buf; stamp(rel); } };
+        } };
+    }
+    function dirHandle(prefix, name){
+      return { kind: "directory", name: name,
+        getFileHandle: async function(n){ return fileHandle(prefix + n); },
+        getDirectoryHandle: async function(n){
+          var files = await bridge.listFiles();
+          var want = prefix + n + "/";
+          if (!files.some(function(f){ return f.indexOf(want) === 0; })) throw new Error("no " + want + " in folder");
+          return dirHandle(want, n);
+        },
+        values: async function*(){
+          var files = await bridge.listFiles(), dirs = {}, out = [];
+          files.forEach(function(f){
+            if (f.indexOf(prefix) !== 0) return;
+            var rest = f.slice(prefix.length), seg = rest.split("/")[0];
+            if (rest.indexOf("/") >= 0) { if (!dirs[seg]) { dirs[seg] = 1; out.push(dirHandle(prefix + seg + "/", seg)); } }
+            else out.push(fileHandle(f));
+          });
+          for (var i = 0; i < out.length; i++) yield out[i];
+        } };
+    }
+    return dirHandle("", folderName);
+  }
+  async function touchdownConnectNative(){
+    var bridge = touchdownNativeBridge();
+    if (!bridge) return false;
+    var info = await bridge.folderInfo();
+    if (!info || !info.path) {
+      touchdownStatus("Native app: open a touch-down folder with the app's Open button first.");
+      return false;
+    }
+    var name = String(info.path).replace(/[\\/]+$/, "").split(/[\\/]/).pop() || info.path;
+    await touchdownConnect(touchdownNativeHandle(bridge, name));
+    return true;
+  }
   (function initTouchdown(){
     var connectBtn = document.getElementById("folderConnectBtn");
     var reloadBtn = document.getElementById("folderReloadBtn");
     if (!connectBtn) return;
+    var nativeTries = 0;
+    var nativePoll = setInterval(async function(){
+      if (touchdownDir || ++nativeTries > 40) { clearInterval(nativePoll); return; }
+      if (touchdownNativeBridge()) {
+        clearInterval(nativePoll);
+        connectBtn.disabled = false;
+        try { await touchdownConnectNative(); }
+        catch (e) { touchdownStatus("Native folder connect failed: " + e.message); }
+      }
+    }, 250);
     if (!touchdownSupported()) {
       connectBtn.disabled = true;
       touchdownStatus("This browser cannot connect a folder (needs Chrome, Edge, or Brave). Downloads still work.");
@@ -1160,6 +1264,7 @@
     }
     connectBtn.addEventListener("click", async function(){
       try {
+        if (touchdownNativeBridge()) { await touchdownConnectNative(); return; }
         var handle = await window.showDirectoryPicker({ mode: "readwrite" });
         await touchdownConnect(handle);
       } catch (e) {
@@ -1170,6 +1275,7 @@
     setInterval(touchdownWatch, 5000);
     touchdownRecallHandle().then(async function(handle){
       if (!handle) return;
+      if (touchdownDir) return;
       try {
         var perm = await handle.queryPermission({ mode: "readwrite" });
         if (perm === "granted") { touchdownDir = handle; await touchdownWriteAll(); }
@@ -1237,7 +1343,7 @@
     var files = composeFiles();
     files["metaforge-state.json"] = JSON.stringify(exportState(), null, 2);
     var blob = makeZip(files);
-    var url = URL.createObjectURL(blob);
+    var url = (URL.createObjectURL ? URL.createObjectURL(blob) : ''); if(!url) return;
     var a = document.createElement("a");
     a.href = url; a.download = "metaforge.zip";
     document.body.appendChild(a); a.click();
@@ -2655,7 +2761,7 @@
       try {
         var headers = { "Content-Type": "application/json" };
         if (biggerModel.apiKey) headers["Authorization"] = "Bearer " + biggerModel.apiKey;
-        var chatUrl = /pollinations\.ai/.test(biggerModel.baseUrl) ? biggerModel.baseUrl : biggerModel.baseUrl + "/chat/completions";
+        var chatUrl = biggerModel.baseUrl.replace(/\/$/, "") + (/\/chat\/completions$/.test(biggerModel.baseUrl) ? "" : "/chat/completions");
         var res = await fetchWithTimeout(chatUrl, {
           method: "POST",
           headers: headers,
@@ -3005,7 +3111,7 @@
   // The active tab persists, so a reload returns to the same section.
   var activeTab = "center";
   function showTab(name){
-    if (name !== "center" && name !== "metaforge" && name !== "life" && name !== "settings") name = "center";
+    if (name !== "center" && name !== "chat" && name !== "metaforge" && name !== "life" && name !== "settings") name = "center";
     activeTab = name;
     centerEl.setAttribute("data-tab", name);
     var tabs = document.querySelectorAll("#sidebar .sideTab");
@@ -3025,7 +3131,7 @@
     }
     try {
       var saved = localStorage.getItem("metaforge-tab");
-      if (saved === "metaforge" || saved === "life") showTab(saved);
+      if (saved === "chat" || saved === "metaforge" || saved === "life") showTab(saved);
     } catch (e) {}
   })();
 
@@ -3247,7 +3353,7 @@
     say("Touch-down time. Pick a folder on this computer — I will live there as plain files plus this app. Tap Connect folder, choose or create a Metaforge folder, allow access. That folder is my home from here.", "bot");
     var wrap=document.createElement("div"); wrap.className="msg bot";
     var b=document.createElement("button"); b.type="button"; b.textContent="Connect folder (touch-down)";
-    b.addEventListener("click", async function(){ try{ var h=await window.showDirectoryPicker({mode:"readwrite"}); await touchdownConnect(h); }catch(e){ if(e&&e.name!=="AbortError") say("Folder connect failed: "+e.message,"bot"); } });
+    b.addEventListener("click", async function(){ try{ if (typeof touchdownConnectNative==="function" && touchdownNativeBridge()) { await touchdownConnectNative(); return; } var h=await window.showDirectoryPicker({mode:"readwrite"}); await touchdownConnect(h); }catch(e){ if(e&&e.name!=="AbortError") say("Folder connect failed: "+e.message,"bot"); } });
     wrap.appendChild(b); chatEl.appendChild(wrap); safeScroll(wrap);
   }
   function finish(){

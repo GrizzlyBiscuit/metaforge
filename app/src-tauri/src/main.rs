@@ -299,6 +299,7 @@ fn list_touchdown_files(state: State<'_, AppState>) -> Result<Vec<String>, Strin
 // ------------------------------------------------------------- model proxy
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ModelProxyRequest {
     /// OpenAI-compatible base URL the USER configured, e.g.
     /// "http://127.0.0.1:11434/v1" (Ollama), "http://127.0.0.1:1234/v1"
@@ -482,7 +483,7 @@ fn main() {
                 let state = app.state::<AppState>();
                 if let Ok(mut guard) = state.folder.lock() {
                     *guard = Some(folder);
-                }
+                };
             }
             Ok(())
         })
