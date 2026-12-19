@@ -1015,7 +1015,12 @@ function gate(dir,phase){
       ck(e.name+" sha pinned 40hex",/^[0-9a-f]{40}$/.test(e.sha||""),e.sha||"");
       ck(e.name+" verdict classified",!!e.verdict,e.verdict||"");
       ck(e.name+" enabled explicit boolean",typeof e.enabled==="boolean",String(e.enabled));
-      ck(e.name+" clone exists repos/",homeDirOk(dir,"repos",e.name)&&existsSync(join(dir,"repos",e.name,".git"))&&!isSymlink(join(dir,"repos",e.name,".git")));
+      // Gate4-regular trust: "clone exists" means a real .git folder
+      // (or single-link gitfile) — a FIFO/symlink wearing the name
+      // passed existsSync and made gate 4 certify a non-clone.
+      const gitEntry=(()=>{try{const st=lstatSync(join(dir,"repos",e.name,".git"));
+        return !st.isSymbolicLink()&&(st.isDirectory()||(st.isFile()&&!isHardlinked(st)));}catch{return false;}})();
+      ck(e.name+" clone exists repos/",homeDirOk(dir,"repos",e.name)&&gitEntry);
       const listed=listedByName.get(e.name);
       ck(e.name+" plugin list agrees with lock",!!listed&&listed.enabled===!!e.enabled&&listed.source==="adopted");
       ck(e.name+" config mirror agrees with lock",cfgEnabled.has(e.name)===!!e.enabled);
@@ -1064,9 +1069,12 @@ function gate(dir,phase){
       ck("file proposals hash-pinned",fileRecs.every(x=>/^[0-9a-f]{64}$/.test(x.candidateHash||"")&&/^[0-9a-f]{64}$/.test(x.baseHash||"")),fileRecs.length+" file proposals");
       ck("targets outside gate files",fileRecs.every(x=>improveTargets.includes(x.target)));
       for(const x of fileRecs.filter(x=>x.status==="approved")){
-        let cur=""; try{cur=homeFileOk(dir,x.target)?sha256(readFileSync(join(dir,x.target))):"";}catch{}
+        // Gate6-regular trust: hash reads are bounded at the candidate
+        // cap — an admitted file can never legitimately exceed it, so
+        // a giant target/backup fails instead of being slurped whole.
+        let cur=""; try{cur=(homeFileOk(dir,x.target)&&!fileTooBig(join(dir,x.target),CANDIDATE_MAX))?sha256(readFileSync(join(dir,x.target))):"";}catch{}
         ck(x.id+" admitted content hash matches record",cur===x.candidateHash);
-        let bak=""; try{bak=(homeDirOk(dir,"improvements","versions")&&homeFileOk(dir,x.backup))?sha256(readFileSync(join(dir,x.backup))):"";}catch{}
+        let bak=""; try{bak=(homeDirOk(dir,"improvements","versions")&&homeFileOk(dir,x.backup)&&!fileTooBig(join(dir,x.backup),CANDIDATE_MAX))?sha256(readFileSync(join(dir,x.backup))):"";}catch{}
         ck(x.id+" backup hash = baseHash (rollbackable)",bak===x.baseHash);
       }
       // A present-but-oversize/unparseable log FAILS here — never a
