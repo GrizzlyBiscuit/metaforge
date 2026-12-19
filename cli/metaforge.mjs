@@ -862,7 +862,14 @@ function lockPath(dir){return join(dir,"plugins.lock");}
 // echoed through config/gate/lock and adopt baked the secret into the
 // clone dirname. Names are normalized (decoded, trimmed, leading
 // slashes dropped) and dots count as separators like - and _.
-const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|key|(?:access|refresh|id|auth)?[-_.+ ]?token|auth|authorization|bearer|session(?:[-_.+ ]?id)?|cookie|private[-_.+ ]?key|credentials?|password|passwd|secret|client[-_.+ ]?secret|signature|sig|x-amz-signature";
+// Cred-suffix trust: secret_key/access_key/private_token/api_secret/
+// auth_key are real credential param names the bare key/token/secret
+// alternatives never matched; a password containing @ left its tail
+// after the first-@ strip; and a backslash authority (https:\\user:pw@)
+// is a URL to browsers but matched no // regex. Userinfo now runs to
+// the LAST @ in the authority and backslash authorities normalize.
+const CRED_PARAM="(?:x-(?:[a-z]+-)?)?api[-_.+ ]?key|key|(?:access|refresh|id|auth|private)?[-_.+ ]?token|auth|authorization|bearer|session(?:[-_.+ ]?id)?|cookie|(?:private|secret|access|auth)[-_.+ ]?key|credentials?|password|passwd|pwd|passphrase|secret|(?:client|api)[-_.+ ]?secret|signature|sig|x-amz-signature";
+function normAuthority(s){return String(s||"").replace(/^([A-Za-z][A-Za-z0-9+.-]*:)?[\\/]{2}/,"$1//");}
 function credParam(name){
   let n=String(name||""); try{n=decodeURIComponent(n);}catch{}
   n=n.trim().split("?").pop().replace(/^\/+/,"");
@@ -878,17 +885,17 @@ function stripCredParams(url){
   return base+(query?"?"+query:"")+(frag?"#"+frag:"");
 }
 function credInUrl(url){
-  const s=String(url||"");
-  const m=s.match(/^(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\/([^/@]*)@/);
+  const s=normAuthority(url);
+  const m=s.match(/^(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\/([^/?#]*)@/);
   if(m&&(m[2].includes(":")||!m[1]||["http","https"].includes(m[1].toLowerCase())))return true;
   if(!/^(?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\//.test(s))return false;
   return stripCredParams(s)!==s;
 }
 function scrubCreds(t){return String(t??"")
-  .replace(/((?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\/)[^/@\s]*@/g,"$1")
+  .replace(/((?:[A-Za-z][A-Za-z0-9+.-]*:)?[\\\/]{2})[^/?#\s]*@/g,"$1")
   .replace(new RegExp("([?&#;]\\/?(?:"+CRED_PARAM+")=)[^&;\\s#]*","gi"),"$1");}
 function stripCredUrl(url){
-  return stripCredParams(String(url||"").replace(/^(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\/([^/@]*)@/,
+  return stripCredParams(normAuthority(url).replace(/^(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\/([^/?#]*)@/,
     (m,scheme,user)=>!scheme||["http","https"].includes(scheme.toLowerCase())
       ? (scheme?scheme+":":"")+"//" : scheme+"://"+user.split(":")[0]+"@"));
 }
