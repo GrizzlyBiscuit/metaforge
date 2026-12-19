@@ -830,6 +830,23 @@ function improveDecide(dir,id,decision){return withHomeLock(dir,()=>improveDecid
 // --- Literal repo adoption (Phase 4): clone is install, nothing executes ---
 import { execFileSync } from "child_process";
 function lockPath(dir){return join(dir,"plugins.lock");}
+// Credential-URL trust: an adopt URL can carry a token/password in its
+// userinfo (https://user:token@host, https://token@host). That secret
+// must never reach the terminal, git's argv/error echo, the clone's
+// .git/config, or plugins.lock — adopt refuses it before git runs
+// (use a credential helper / ssh key instead), and a tampered lock's
+// credential URL is stripped on load so list/re-save cannot leak it.
+// A bare ssh/git user (ssh://git@host, git@host:path) is not a secret.
+function credInUrl(url){
+  const m=String(url||"").match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/);
+  if(!m)return false;
+  return m[2].includes(":")||["http","https"].includes(m[1].toLowerCase());
+}
+function stripCredUrl(url){
+  return String(url||"").replace(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/,
+    (m,scheme,user)=>["http","https"].includes(scheme.toLowerCase())
+      ? scheme+"://" : scheme+"://"+user.split(":")[0]+"@");
+}
 // Lock trust: plugins.lock is proposer/plugin-adjacent writable, and its
 // entries drive path joins (repos/<name>), enable, and panel serving — so
 // entries are sanitized, not trusted. A name must be one safe path
@@ -846,7 +863,7 @@ function loadLock(dir){try{const d=JSON.parse(readHome(dir,"plugins.lock"));
     // Explicit fields only: a tampered entry's extra/giant members are
     // dropped here, never spread into list output or the next save.
     out.push({name:e.name,
-      url:typeof e.url==="string"?cleanOut(oneLineHome(e.url),500):"",
+      url:typeof e.url==="string"?cleanOut(oneLineHome(stripCredUrl(e.url)),500):"",
       sha:/^[0-9a-f]{40}$/.test(e.sha||"")?e.sha:"",
       verdict:["backend-plugin","skill","separate-install","unclear"].includes(e.verdict)?e.verdict:"unclear",
       enabled:e.enabled===true,
@@ -919,17 +936,18 @@ function readManifest(dest,all){
 }
 function adoptRepo(dir,url){
   if(!url||url.startsWith("-"))throw new Error("usage: adopt <dir> <git-url>");
+  if(credInUrl(url))throw new Error("refusing adopt URL with embedded credentials ("+stripCredUrl(url)+") — the secret would land in the terminal, .git/config, and plugins.lock; use a git credential helper or ssh key and adopt the clean URL");
   // Clone is install, nothing executes — so the transport itself is gated.
   // git's ext::/fd:: are commands/file descriptors, not URLs; any scheme
   // outside the allowlist is refused before git ever sees it. Local paths
   // and scp-like git@host:path stay allowed (the honest local-repo route).
   if(/[\s\x00-\x1f]/.test(url)||url.includes("::"))
-    throw new Error("refusing adopt transport: "+url+" (allowed: https/http/git/ssh/file URL, git@host:path, or local path)");
+    throw new Error("refusing adopt transport: "+stripCredUrl(url)+" (allowed: https/http/git/ssh/file URL, git@host:path, or local path)");
   const scheme=url.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\//);
   if(scheme&&!["https","http","git","ssh","file"].includes(scheme[1].toLowerCase()))
     throw new Error("refusing adopt scheme "+scheme[1]+": (allowed: https/http/git/ssh/file, git@host:path, or local path)");
   if(!scheme&&/^[A-Za-z][A-Za-z0-9+.-]*:/.test(url)&&!/^[^/@:]+@[^/:]+:/.test(url))
-    throw new Error("refusing adopt transport: "+url+" (allowed: https/http/git/ssh/file URL, git@host:path, or local path)");
+    throw new Error("refusing adopt transport: "+stripCredUrl(url)+" (allowed: https/http/git/ssh/file URL, git@host:path, or local path)");
   const name=repoName(url);
   const reposDir=assertHomeDir(dir,"repos"), dest=join(reposDir,name);
   if(isSymlink(dest))throw new Error("refused: repos/"+name+" is a symlink — adopted clones must be real folders in the home");
