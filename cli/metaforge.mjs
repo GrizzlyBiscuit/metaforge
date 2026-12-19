@@ -140,7 +140,10 @@ async function fetchBounded(url,opts={},timeoutMs=10000,maxBytes=1_000_000){
     } else text=await r.text();
     return {status:r.status,ok:r.ok,text};
   }catch(e){
-    if(e?.name==="AbortError")throw new Error("timed out after "+Math.round(timeoutMs/1000)+"s: "+url);
+    if(e?.name==="AbortError")throw new Error("timed out after "+Math.round(timeoutMs/1000)+"s: "+scrubCreds(url));
+    // fetch errors echo the request URL verbatim — a credential-bearing
+    // URL must not ride that echo to the terminal/log.
+    if(e&&typeof e.message==="string")e.message=scrubCreds(e.message);
     throw e;
   }finally{clearTimeout(to);}
 }
@@ -256,6 +259,7 @@ function smoke(dir){
 }
 async function classify(url){
   const m=String(url||"").match(/github\.com\/([^/]+)\/([^/\s]+)/); if(!m){console.error("GitHub URL needed");process.exit(1);}
+  if(credInUrl(url)){console.error("classify refused: URL carries embedded credentials — use a plain https://github.com/owner/repo URL");process.exit(1);}
   const owner=m[1],repo=m[2].replace(/\.git$/,"");
   // Owner/repo go into an api.github.com path: a traversal-shaped segment
   // must be refused, not encoded into a different endpoint.
@@ -270,7 +274,7 @@ async function classify(url){
   if(has("metaforge.json"))verdict="backend-plugin";
   else if(has("skill.md"))verdict="skill";
   else if(has("dockerfile")||has("docker-compose")||has(".service"))verdict="separate-install";
-  console.log(JSON.stringify({url,verdict,files:tree.length},null,2));
+  console.log(JSON.stringify({url:`https://github.com/${owner}/${repo}`,verdict,files:tree.length},null,2));
 }
 function memory(dir,query){
   if(!String(query||"").trim())throw new Error("usage: memory <dir> <query>");
@@ -420,7 +424,11 @@ function loadCfg(dir){
     const str=v=>typeof v==="string"?v:"";
     const strList=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"):null;
     const capStr=(v,n)=>typeof v==="string"?cleanOut(oneLineHome(v),n):"";
-    const ep=v=>{const o=obj(v);return {name:capStr(o.name,100),baseUrl:capStr(o.baseUrl,500),model:capStr(o.model,200),apiKeyEnv:capStr(o.apiKeyEnv,100)};};
+    // Cred-config trust: a credential embedded in a baseUrl/gitea url is
+    // stripped at load — config print, init re-save, gate detail, gitea
+    // check and fetch errors all echoed it, and fetch refuses such URLs
+    // anyway. Keys belong in the named env var, never in the URL.
+    const ep=v=>{const o=obj(v);return {name:capStr(o.name,100),baseUrl:stripCredUrl(capStr(o.baseUrl,500)),model:capStr(o.model,200),apiKeyEnv:capStr(o.apiKeyEnv,100)};};
     const user=obj(parsed);
     // Only known sections survive: unknown top-level keys are dropped,
     // not carried into every config print/save.
@@ -430,14 +438,14 @@ function loadCfg(dir){
     const userCloud=(Array.isArray(user.router?.cloud)?user.router.cloud:[]).slice(0,20).map(ep).filter(x=>x.name||x.baseUrl);
     const localIn=obj(user.router?.local), local={...def.router.local};
     for(const [k,n] of [["baseUrl",500],["model",200],["apiKeyEnv",100]])
-      if(typeof localIn[k]==="string")local[k]=capStr(localIn[k],n);
+      if(typeof localIn[k]==="string")local[k]=k==="baseUrl"?stripCredUrl(capStr(localIn[k],n)):capStr(localIn[k],n);
     merged.router={local,
       cloud:[...userCloud,...DEFAULT_CLOUD.filter(d=>!userCloud.some(u=>u.name===d.name))]};
     const brief=obj(user.brief);
     merged.brief={sections:(strList(brief.sections)??def.brief.sections).slice(0,20).map(t=>capStr(t,50)),
       topics:(strList(brief.topics)??[]).slice(0,200).map(t=>capStr(t,200))};
     const gitea=obj(user.gitea);
-    merged.gitea={url:capStr(gitea.url,500)||def.gitea.url,tokenEnv:capStr(gitea.tokenEnv,100)||def.gitea.tokenEnv,repo:capStr(gitea.repo,200)};
+    merged.gitea={url:stripCredUrl(capStr(gitea.url,500))||def.gitea.url,tokenEnv:capStr(gitea.tokenEnv,100)||def.gitea.tokenEnv,repo:capStr(gitea.repo,200)};
     merged.plugins={enabled:(strList(obj(user.plugins).enabled)??[]).slice(0,500).map(t=>capStr(t,200))};
     const budget=Number(obj(user.improve).maxAdmittedPerDay);
     // Budget trust: metaforge.json is proposer/plugin-adjacent writable,
@@ -467,7 +475,7 @@ function checkEgress(ep,isLocal,credName){
   const credOk=credName==="gitea"?/(^|_)GITEA_TOKEN$/: /_API_KEY$/;
   if(ep.apiKeyEnv&&!credOk.test(ep.apiKeyEnv))
     throw new Error("refused: credential env "+ep.apiKeyEnv+" is not a "+(credName==="gitea"?"*GITEA_TOKEN":"*_API_KEY")+" name — arbitrary env vars are never sent as credentials");
-  let u; try{u=new URL(ep.baseUrl);}catch{throw new Error("refused: invalid baseUrl "+ep.baseUrl);}
+  let u; try{u=new URL(ep.baseUrl);}catch{throw new Error("refused: invalid baseUrl "+stripCredUrl(ep.baseUrl));}
   if(!["https:","http:"].includes(u.protocol))throw new Error("refused: baseUrl must be http(s), got "+u.protocol);
   const pinned=KEY_HOSTS[ep.apiKeyEnv||""];
   if(pinned&&(u.protocol!=="https:"||u.hostname.toLowerCase()!==pinned))
@@ -842,6 +850,7 @@ function credInUrl(url){
   if(!m)return false;
   return m[2].includes(":")||["http","https"].includes(m[1].toLowerCase());
 }
+function scrubCreds(t){return String(t??"").replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/@\s]*@/g,"$1");}
 function stripCredUrl(url){
   return String(url||"").replace(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/@]*)@/,
     (m,scheme,user)=>["http","https"].includes(scheme.toLowerCase())
