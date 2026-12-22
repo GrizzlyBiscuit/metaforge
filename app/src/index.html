@@ -92,11 +92,15 @@ frame.addEventListener("load", () => {
 
 openBtn.addEventListener("click", async () => {
   if (!invoke) { say("Tauri bridge unavailable — this page must run inside the Metaforge app."); return; }
+  if (openBtn.disabled) return; // one picker at a time
+  openBtn.disabled = true;
   try {
     const info = await invoke("pick_touchdown_folder");
     if (info) await loadApp(info); // null = picker cancelled, keep current folder
   } catch (e) {
     say("Could not open that folder: " + e);
+  } finally {
+    openBtn.disabled = false;
   }
 });
 

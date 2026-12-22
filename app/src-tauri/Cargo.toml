@@ -14,5 +14,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
-# Desktop-only scaffold: no [lib] / mobile entry points. If mobile ever
-# matters, split run() into src/lib.rs per the Tauri v2 template.
+# Tauri v2 layout: run() lives in src/lib.rs so a mobile target can call
+# it through tauri::mobile_entry_point; src/main.rs is the desktop shim.
+[lib]
+name = "metaforge_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
