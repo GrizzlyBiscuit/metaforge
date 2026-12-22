@@ -3121,6 +3121,22 @@
     }
     remember = remember || false;
     try { localStorage.setItem("metaforge-tab", name); } catch (e) {}
+    // Land at the top of the section just opened. The page scrolls
+    // inside #scrollArea, and the chat auto-scroll leaves it deep
+    // down: without this, opening the command center after onboarding
+    // showed a blank mid-grid stretch (tiles above/below the fold,
+    // heading scrolled away) — a black screen with only the sidebar.
+    // Chat is the exception: land on the latest message, not the top.
+    requestAnimationFrame(function(){
+      var scroller = document.getElementById("scrollArea");
+      if (!scroller || !centerEl.classList.contains("on")) return;
+      if (name === "chat") {
+        var msgs = chatEl.querySelectorAll(".msg");
+        safeScroll(msgs.length ? msgs[msgs.length - 1] : inputEl);
+        return;
+      }
+      scroller.scrollTop += centerEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8;
+    });
   }
   (function(){
     var tabs = document.querySelectorAll("#sidebar .sideTab");
@@ -3404,10 +3420,10 @@
     }
     sys("This is the seed. The roadmap is the plan; each phase you ask for becomes part of your own stack.");
     inputEl.placeholder = "Ask for the next phase…";
-    // Keep the build in view: the roadmap and tiles are the visual payoff,
-    // and the chat's scroll-into-view would otherwise pull the eye to the
-    // bottom while the center is still assembling above it.
-    safeScroll(centerEl);
+    // Keep the build in view from its top: the heading, then the
+    // roadmap and tiles assembling below it. block:'nearest' on a
+    // center taller than the viewport left the view mid-grid.
+    try { centerEl.scrollIntoView({block:'start'}); } catch (e) { safeScroll(centerEl); }
   }
 
   // A tone or about line is written the moment it is volunteered —
