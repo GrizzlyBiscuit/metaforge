@@ -2288,6 +2288,7 @@
   // it in front of the user, with a forge glow, rather than having it
   // sitting there from the start.
   var settingsTabBtn = null;
+  var tabNavSeq = 0; // bumped by every showTab; the settings tour uses it to tell its own navigation from the user's
   var settingsTourDone = false;
   try { settingsTourDone = localStorage.getItem("metaforge-settings-tour") === "done"; } catch (e) {}
   function ensureSettingsTab(){
@@ -2324,6 +2325,7 @@
     ensureSettingsTab();
     var prevTab = activeTab;
     showTab("settings");
+    var tourSeq = tabNavSeq;
     showSettingsSubTab("keys");
     if (apiKeysFieldsEl) apiKeysFieldsEl.classList.add("keys-highlight");
     say("You can add your own API keys at any point by going to Settings > API Keys.", "bot");
@@ -2335,7 +2337,10 @@
     }
     setTimeout(function(){
       if (apiKeysFieldsEl) apiKeysFieldsEl.classList.remove("keys-highlight");
-      if (!interacted && activeTab === "settings") showTab(prevTab === "settings" ? "center" : prevTab);
+      // Only auto-close if nobody navigated since the tour opened:
+      // a user who clicked Settings (or anywhere) themselves in the
+      // 4s window must not have the panel yanked away.
+      if (!interacted && tabNavSeq === tourSeq && activeTab === "settings") showTab(prevTab === "settings" ? "center" : prevTab);
       if (settingsPanelEl) {
         settingsPanelEl.removeEventListener("click", onInteract);
         settingsPanelEl.removeEventListener("focusin", onInteract);
@@ -3226,6 +3231,7 @@
   function showTab(name){
     if (name !== "center" && name !== "chat" && name !== "metaforge" && name !== "life" && name !== "settings") name = "center";
     activeTab = name;
+    tabNavSeq++;
     centerEl.setAttribute("data-tab", name);
     var tabs = document.querySelectorAll("#sidebar .sideTab");
     for (var i = 0; i < tabs.length; i++) {
