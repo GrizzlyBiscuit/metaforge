@@ -1174,7 +1174,7 @@
       var f = await fh.getFile();
       touchdownStamps[name] = f.lastModified;
     }
-    try { var selfFh = await touchdownDir.getFileHandle("metaforge.html", { create: true }); var selfW = await selfFh.createWritable(); await selfW.write("<!DOCTYPE html>\n" + document.documentElement.outerHTML); await selfW.close(); } catch(e) {}
+    try { var selfFh = await touchdownDir.getFileHandle("metaforge.html", { create: true }); var selfW = await selfFh.createWritable(); var pristine = (typeof pristineAppHtml === "function") ? await pristineAppHtml() : null; await selfW.write(pristine || ("<!DOCTYPE html>\n" + document.documentElement.outerHTML)); await selfW.close(); } catch(e) {}
     touchdownStatus("Connected: " + touchdownDir.name + " — files + metaforge.html app written " + new Date().toLocaleTimeString() + ".");
     return true;
   }
@@ -1395,16 +1395,38 @@
     end.setUint32(12, centralSize, true); end.setUint32(16, offset, true);
     return new Blob(chunks.concat(central, [new Uint8Array(end.buffer)]), { type: "application/zip" });
   }
-  function exportZip(){
+  // Pristine app bytes are only fetchable when hosted. A serialized
+  // outerHTML copy boots into stale mutated DOM (proven 2026-12-21:
+  // extracted copy opened on the exporter's Settings view), so from
+  // file:// we include no app copy at all — the user already has the
+  // file and moves it into the unzipped folder.
+  async function pristineAppHtml(){
+    if (location.protocol !== "http:" && location.protocol !== "https:") return null;
+    try {
+      var r = await fetch(location.href);
+      if (!r.ok) return null;
+      return await r.text();
+    } catch (e) { return null; }
+  }
+  async function exportZip(){
     var files = composeFiles();
     files["metaforge-state.json"] = JSON.stringify(exportState(), null, 2);
+    // The zip is a manual touch-down: it must carry the app itself, the
+    // same way folder touch-down writes metaforge.html, or unzipping it
+    // leaves files with nothing to open them. Hosted: fetch this page's
+    // pristine bytes. From file:// the user already has the file, but
+    // include a serialized copy anyway so the folder is self-contained.
+    var appHtml = await pristineAppHtml();
+    if (appHtml) files["metaforge.html"] = appHtml;
     var blob = makeZip(files);
     var url = (URL.createObjectURL ? URL.createObjectURL(blob) : ''); if(!url) return;
     var a = document.createElement("a");
     a.href = url; a.download = "metaforge.zip";
     document.body.appendChild(a); a.click();
     setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(url); }, 1000);
-    say("Exported metaforge.zip — five files plus state. Unzip it where your Metaforge should live.", "bot");
+    say(files["metaforge.html"]
+      ? "Exported metaforge.zip — five files, state, and the app itself. Unzip it where your Metaforge should live, then open metaforge.html."
+      : "Exported metaforge.zip — five files plus state. Unzip it where your Metaforge should live, then move this metaforge.html file into that folder.", "bot");
   }
   (function initFallback(){
     var zipBtn = document.getElementById("zipExportBtn");
