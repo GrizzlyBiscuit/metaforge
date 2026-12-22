@@ -201,6 +201,52 @@
   /* Bigger-model tile: cloud provider + model selects. */
   #biggerModelTile select { width:100%; margin:6px 0; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:1em; }
   @media (prefers-reduced-motion: reduce){ .phase{transition:none} }
+
+  /* --- UI design pass (2026-12-21): one section at a time, status is
+     not a link, every input styled from the same tokens, chat composer
+     pinned inside the chat card. --- */
+  /* The command-center header belongs to the center tab only; roadmap,
+     life, chat and settings carry their own headings. */
+  #center:not([data-tab="center"]) #centerMain > h2,
+  #center:not([data-tab="center"]) .goal-line,
+  #center:not([data-tab="center"]) #buildStatus,
+  #center:not([data-tab="center"]) #roadmapProgress,
+  #center:not([data-tab="center"]) #breakoutBanner { display:none; }
+  /* Tiles keep natural height beside the taller bigger-model tile. */
+  .grid { align-items:start; }
+  /* Accent is for actions/status chips, not every tile title. */
+  .tile h3 { color:var(--ink); }
+  /* Status lines read as status, not links. */
+  .progress, .build-status { color:var(--muted); }
+  /* Every field from one token set — password/textarea/select were
+     unstyled outside Settings (white API-key box in the tile). */
+  input[type=password], textarea, select { background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:11px 12px; font-size:1em; font-family:inherit; }
+  input[type=password]:focus, textarea:focus, select:focus { outline:2px solid var(--accent); outline-offset:0; border-color:var(--accent); }
+  /* Chat: readable measure, user bubbles tinted, composer pinned. */
+  .msg { max-width:min(72ch, 85%); }
+  .msg.user { background:color-mix(in srgb, var(--accent) 16%, var(--panel2)); }
+  #centerChat .card { display:flex; flex-direction:column; max-height:calc(100dvh - 170px); }
+  #centerChat #chat { overflow-y:auto; min-height:0; flex:1 1 auto; padding-right:4px; }
+  #centerChat .composer { flex:0 0 auto; }
+  /* Settings subtabs scroll sideways instead of wrapping ragged. */
+  .settings-subtabs { flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; }
+  .settingsSubTab { white-space:nowrap; flex:0 0 auto; }
+  /* Theme controls stay reachable while the page scrolls. */
+  .theme-bar { position:sticky; top:0; z-index:5; background:var(--bg); padding:8px 0; }
+  #sidebar { top:68px; }
+  .life-empty .ghost { margin-top:10px; }
+  /* Narrow screens: flex children must be allowed to shrink, or the
+     nowrap subtab row forces the whole column wider than the phone. */
+  #centerMain, #settingsPanel { min-width:0; }
+  .settings-subtabs { max-width:100%; }
+  /* Root cause of the phone clipping: #center.on is align-items:
+     flex-start, so in the <=640px column layout each child sized to
+     its max-content (the nowrap subtab row = 831px on a 390px phone)
+     and the scroll container clipped the rest. Stretch instead. */
+  @media (max-width:640px) {
+    #center.on { align-items:stretch; }
+    #sidebar { max-width:100%; }
+  }
 </style>
 </head>
 <body>
@@ -292,7 +338,7 @@
         <div class="tile"><h3>Daily brief</h3><p id="tileBrief">A short morning brief, built from what you asked for.</p><span class="soon" id="briefBadge">On the roadmap</span></div>
         <div class="tile"><h3>Profiles</h3><p id="centerProfiles">Profiles live here once the chat builds them.</p><span class="soon">Built from the chat</span></div>
         <div class="tile"><h3>Tools &amp; plugins</h3><p id="tileTools">Tools join the stack as you ask for them. Each one becomes part of your own Metaforge.</p><span class="soon" id="toolsBadge">On the roadmap</span></div>
-        <div class="tile" id="biggerModelTile"><h3>A bigger model — Level 4</h3><p id="biggerModelStatus">Not connected. Right now this file runs on the tiny in-browser model. When you want more, pick how: a model server of your own, or a free cloud model. The file uses it as its brain.</p><div style="margin:8px 0"><label style="display:block;margin:4px 0"><input type="radio" name="biggerModelChoice" id="choiceLocal" value="local" checked> A model server of my own</label><label style="display:block;margin:4px 0"><input type="radio" name="biggerModelChoice" id="choiceCloud" value="cloud"> A free cloud model <span class="soon">free, no key</span></label></div><div id="localFields"><input id="endpointUrl" type="text" placeholder="http://localhost:8080/v1" autocomplete="off" style="width:100%;margin:8px 0"><input id="endpointKey" type="password" placeholder="API key (only if your server needs one)" autocomplete="off" style="width:100%;margin:0 0 8px"></div><div id="cloudFields" style="display:none"><p style="margin:8px 0">Pollinations.ai — free, no key, no signup. The free models are mid-tier, and the list below is live: whatever Pollinations offers free right now. The top models are paid via Pollen. A community service — no SLA, and it can queue under load.</p><label style="display:block;margin:4px 0">Provider<select id="cloudProvider"><option value="pollinations">Pollinations (free, no key)</option><option value="groq">Groq (your key)</option><option value="openai">OpenAI (your key)</option><option value="gemini">Gemini (your key)</option><option value="openrouter">OpenRouter (your key)</option></select></label><label style="display:block;margin:4px 0" id="cloudModelWrap">Model<select id="cloudModel"><option value="openai-fast">openai-fast</option></select></label><p class="hint" id="cloudKeyNote" style="display:none">No key saved for this provider yet. Add one in Settings &gt; API Keys — it takes a minute, and the key never leaves this browser except to that provider. <button id="openSettingsKeys" class="ghost" type="button">Open Settings &gt; API Keys</button></p><p class="hint" id="cloudCapNote">Free limit: 100 replies a day, shared by everyone on your connection. If it runs out, add your own key in Settings &gt; API Keys to keep going.</p></div><button id="endpointConnect" class="ghost" type="button">Connect</button> <span class="soon" id="endpointBadge">Not connected</span></div>
+        <div class="tile" id="biggerModelTile"><h3>A bigger model — Level 4</h3><p id="biggerModelStatus">Not connected. Right now this file runs on the tiny in-browser model. When you want more, pick how: a model server of your own, or a free cloud model. The file uses it as its brain.</p><div style="margin:8px 0"><label style="display:block;margin:4px 0"><input type="radio" name="biggerModelChoice" id="choiceLocal" value="local" checked> My own model server</label><label style="display:block;margin:4px 0"><input type="radio" name="biggerModelChoice" id="choiceCloud" value="cloud"> Free cloud model <span class="soon">free, no key</span></label></div><div id="localFields"><input id="endpointUrl" type="text" placeholder="http://localhost:8080/v1" autocomplete="off" style="width:100%;margin:8px 0"><input id="endpointKey" type="password" placeholder="API key (optional)" autocomplete="off" style="width:100%;margin:0 0 8px"></div><div id="cloudFields" style="display:none"><p style="margin:8px 0">Pollinations.ai — free, no key, no signup. The free models are mid-tier, and the list below is live: whatever Pollinations offers free right now. The top models are paid via Pollen. A community service — no SLA, and it can queue under load.</p><label style="display:block;margin:4px 0">Provider<select id="cloudProvider"><option value="pollinations">Pollinations (free, no key)</option><option value="groq">Groq (your key)</option><option value="openai">OpenAI (your key)</option><option value="gemini">Gemini (your key)</option><option value="openrouter">OpenRouter (your key)</option></select></label><label style="display:block;margin:4px 0" id="cloudModelWrap">Model<select id="cloudModel"><option value="openai-fast">openai-fast</option></select></label><p class="hint" id="cloudKeyNote" style="display:none">No key saved for this provider yet. Add one in Settings &gt; API Keys — it takes a minute, and the key never leaves this browser except to that provider. <button id="openSettingsKeys" class="ghost" type="button">Open Settings &gt; API Keys</button></p><p class="hint" id="cloudCapNote">Free limit: about 1 reply every 45 seconds, shared by everyone on your connection. For faster replies, add your own key in Settings &gt; API Keys.</p></div><button id="endpointConnect" class="ghost" type="button">Connect</button> <span class="soon" id="endpointBadge">Not connected</span></div>
         <div class="tile" id="filesTile"><h3>My files</h3><p id="filesStatus">Five files I keep about myself — agent, memories, user, rules, worklog. On a PC they live on disk; here, download them.</p><div id="filesButtons"></div><button id="writeFilesBtn" class="ghost" type="button">Write my files</button> <button id="importStateBtn" class="ghost" type="button">Import state</button><input id="importStateFile" type="file" accept=".json,application/json" hidden> <span class="soon" id="filesBadge">Written from what I know</span></div>
       </div>
       <div id="settingsPanel">
@@ -1933,6 +1979,15 @@
 
   // --- the model status line: it always says what is actually true ---
   // loading / ready / failed — never a permanent "runs on a script".
+  // A raw loader error carries module/CDN URLs a person cannot act
+  // on. Keep the plain-English cause, drop the URLs, cap the length.
+  function plainModelError(msg){
+    var t = String(msg || "").replace(/https?:\/\/\S+/g, "the model host")
+      .replace(/Failed to fetch dynamically imported module:?/i, "could not download the model code from")
+      .replace(/\s+/g, " ").trim();
+    if (t.length > 140) t = t.slice(0, 137) + "…";
+    return t;
+  }
   function setModelStatus(status, detail){
     if (!modelHintTextEl) return;
     if (status === "loading") {
@@ -1946,7 +2001,7 @@
       loadModelBtn.disabled = true;
       modelStateEl.textContent = "";
     } else if (status === "failed") {
-      modelHintTextEl.textContent = "The small model did not load" + (detail ? " (" + detail + ")" : "") + ". Running on the scripted fallback — it works, but it is not the model talking.";
+      modelHintTextEl.textContent = "The small model did not load" + (detail ? " (" + plainModelError(detail) + ")" : "") + ". Running on the scripted fallback — it works, but it is not the model talking.";
       loadModelBtn.hidden = false;
       loadModelBtn.disabled = false;
       loadModelBtn.textContent = "Retry loading the model";
@@ -2076,7 +2131,7 @@
       return true;
     } catch (e) {
       modelProgressEl.hidden = true;
-      var failDetail = (e && e.message ? e.message : "offline or unsupported");
+      var failDetail = plainModelError(e && e.message ? e.message : "offline or unsupported");
       setModelStatus("failed", failDetail);
       // A retry that fails again must say so — otherwise a fast failure
       // (cached files, same allocation error) looks like the button did
@@ -2132,6 +2187,7 @@
   var PROVIDER_LABELS = { pollinations: "Pollinations", groq: "Groq", openai: "OpenAI", gemini: "Gemini", openrouter: "OpenRouter" };
   var pollinationsBaseOverride = null; // exercise harness only
   function pollinationsBase(){ return pollinationsBaseOverride || POLLINATIONS_BASE; }
+  function probeNonce(){ return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); }
   function pollinationsCatalogueUrl(){ return pollinationsBase().replace(/\/openai\/?$/, "") + "/models"; }
 
   // API keys live in their own localStorage entry — never in the saved
@@ -2173,6 +2229,9 @@
       saveApiKeys();
       if (keysSavedNoteEl) keysSavedNoteEl.textContent = "Saved in this browser.";
     });
+    if (keysSavedNoteEl && API_KEY_PROVIDERS.some(function(p){ return !!apiKeys[p]; })) {
+      keysSavedNoteEl.textContent = "A key is saved in this browser.";
+    }
     var subTabs = document.querySelectorAll(".settingsSubTab");
     for (var i = 0; i < subTabs.length; i++) {
       subTabs[i].addEventListener("click", function(){ showSettingsSubTab(this.getAttribute("data-subtab")); });
@@ -2383,7 +2442,7 @@
       // logs and history; POST keeps them in the body.
       var probe = await fetchWithTimeout(base + "/chat/completions", {
         method: "POST", headers: headers,
-        body: JSON.stringify({ model: modelId, messages: [{ role: "user", content: "Say OK." }], max_tokens: 4, temperature: 0 })
+        body: JSON.stringify({ model: modelId, messages: [{ role: "user", content: "Say OK. (" + probeNonce() + ")" }], max_tokens: 8, temperature: 0 }) // nonce: a cached fixed probe can false-prove a dead route
       }, 30000);
       if (probe.status === 402 || probe.status === 429) throw new Error("FREE_LIMIT");
       if (!probe.ok) throw new Error("Server answered " + probe.status);
@@ -2401,7 +2460,7 @@
     } catch (e) {
       var msg = e && e.message ? e.message : "unreachable";
       if (msg === "FREE_LIMIT" || /402|429|free limit|FREE_LIMIT/i.test(msg)) {
-        endpointStatusEl.textContent = "Pollinations has hit its free limit for this connection — 100 replies a day, shared by everyone on it. Add your own key in Settings > API Keys to keep going — Groq is free and takes a minute.";
+        endpointStatusEl.textContent = "Pollinations has hit its free limit for this connection — about 1 reply every 45 seconds, shared by everyone on it. Wait a bit and try again, or add your own key in Settings > API Keys to keep going — Groq is free and takes a minute.";
         // The badge reflects the current bigger model, not the failed
         // attempt: if one is already connected and working, it stays.
         if (!biggerModel || biggerModelDown) endpointBadgeEl.textContent = "Free limit reached";
@@ -2640,11 +2699,12 @@
     biggerModelDownReason = reason || "unreachable";
     if (/free limit/i.test(reason)) {
       if (endpointBadgeEl) endpointBadgeEl.textContent = "Free limit reached";
-      if (endpointStatusEl) endpointStatusEl.textContent = "Pollinations hit its free limit — 100 replies a day, shared by everyone on this connection. Add your own key in Settings > API Keys to keep going — Groq is free and takes a minute.";
+      if (endpointStatusEl) endpointStatusEl.textContent = "Pollinations hit its free limit — about 1 reply every 45 seconds, shared by everyone on this connection. Wait a bit, or add your own key in Settings > API Keys to keep going — Groq is free and takes a minute.";
     } else {
       if (endpointBadgeEl) endpointBadgeEl.textContent = "Bigger model failed — using the small model";
       if (endpointStatusEl) endpointStatusEl.textContent = "The bigger model failed (" + reason + "). The tiny in-browser model is the brain until you reconnect — hit Connect to try again.";
     }
+    sys("The bigger model failed (" + reason + "). The small model is answering until you reconnect it from the command center.");
     logWork("Bigger model failed (" + reason + ") — using the small model until reconnect.");
   }
   function updateBiggerModelChoice(){
@@ -2659,7 +2719,7 @@
       } else if (biggerModel && biggerModelChoice && biggerModelChoice.kind === "cloud") {
         endpointStatusEl.textContent = "Connected — your Metaforge now runs on " + biggerModel.modelId + " (" + PROVIDER_LABELS[biggerModelChoice.provider] + ") as its bigger model. The chat, the briefs, and the builds use it. Proven with a real chat completion, not just a model list.";
       } else {
-        endpointStatusEl.textContent = "Pollinations.ai — free, no key, no signup. Pick a model below and hit Connect. The free models are mid-tier; the top ones are paid via Pollen.";
+        endpointStatusEl.textContent = "Pick a provider and model below, then hit Connect.";
       }
     } else if (biggerModel && biggerModelDown) {
       endpointStatusEl.textContent = "The bigger model failed (" + biggerModelDownReason + "). The tiny in-browser model is the brain until you reconnect — hit Connect to try again.";
@@ -2695,7 +2755,7 @@
           var probe = await fetchWithTimeout(base + "/chat/completions", {
             method: "POST",
             headers: headers,
-            body: JSON.stringify({ model: ids[i], messages: [{ role: "user", content: "Say OK." }], max_tokens: 4, temperature: 0 })
+            body: JSON.stringify({ model: ids[i], messages: [{ role: "user", content: "Say OK. (" + probeNonce() + ")" }], max_tokens: 8, temperature: 0 })
           }, 30000);
           if (probe.ok) {
             var pdata = await probe.json();
@@ -2782,7 +2842,7 @@
           var t = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
           if (t && saneReply(t)) return saneReply(t);
         }
-        if ((res.status === 400 || res.status === 402 || res.status === 429) && biggerModelChoice && biggerModelChoice.kind === "cloud" && biggerModelChoice.provider === "pollinations") {
+        if ((res.status === 402 || res.status === 429) && biggerModelChoice && biggerModelChoice.kind === "cloud" && biggerModelChoice.provider === "pollinations") {
           markBiggerModelDown("free cloud limit (about 1 reply per 45s) — wait a bit, or add your own key in Settings > API Keys");
         } else {
           markBiggerModelDown("the bigger model answered " + (res ? res.status : "nothing"));
@@ -3094,6 +3154,27 @@
     var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     var total = items.length;
     if (progEl) progEl.textContent = total ? ("Your life roadmap — " + total + " step" + (total === 1 ? "" : "s") + ", built from what you told me.") : "Your life roadmap — nothing here yet. Tell me about your work and what you are training for.";
+    if (!total) {
+      var emptyLi = document.createElement("li");
+      emptyLi.className = "phase next on life-empty";
+      var emptyBadge = document.createElement("span");
+      emptyBadge.className = "badge";
+      emptyBadge.textContent = "Next";
+      var emptyTitle = document.createElement("strong");
+      emptyTitle.textContent = "Nothing here yet";
+      var emptyDesc = document.createElement("p");
+      emptyDesc.textContent = "Tell me about your work, what you are learning, or what matters most right now, and your life roadmap builds from that.";
+      var emptyBtn = document.createElement("button");
+      emptyBtn.className = "ghost";
+      emptyBtn.type = "button";
+      emptyBtn.textContent = "Tell me in chat";
+      emptyBtn.addEventListener("click", function(){ showTab("chat"); });
+      emptyLi.appendChild(emptyBadge);
+      emptyLi.appendChild(emptyTitle);
+      emptyLi.appendChild(emptyDesc);
+      emptyLi.appendChild(emptyBtn);
+      listEl.appendChild(emptyLi);
+    }
     items.forEach(function(it, i){
       var li = document.createElement("li");
       li.className = "phase " + it.status;
@@ -3145,7 +3226,7 @@
         safeScroll(msgs.length ? msgs[msgs.length - 1] : inputEl);
         return;
       }
-      scroller.scrollTop += centerEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8;
+      scroller.scrollTop += centerEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 68;
     });
   }
   (function(){
@@ -4000,7 +4081,9 @@
     hideWantChips();
     hideConfirmButton();
     confirmButtonPending = false;
-    var plain = "Here is what I have so far: " + people.map(function(p){ return p.name + " — " + p.want; }).join("; ") + ".";
+    var plain = people.length
+      ? "Here is what I have so far: " + people.map(function(p){ return p.want ? p.name + " — " + p.want : p.name; }).join("; ") + "."
+      : "Here is what I have so far — nothing yet, and that is fine.";
     // The life roadmap rides on the summary too — the user confirms
     // both roadmaps at once, not just the want.
     var lifeItems = buildLifeRoadmap();
