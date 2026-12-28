@@ -46,6 +46,15 @@ Self-building is not abstract. Every tool the harness tests gets a **pilot tab**
 - **Fail = recorded.** A failed or parked pilot keeps its tab with the verdict and evidence, so the harness remembers what it tried and why it stopped, instead of re-testing blind.
 - Tabs accumulate into the harness's capability surface: the command center is the sum of every pilot that passed.
 
+### Change notifications: the build-out made visible (Matt, 2026-12-28)
+
+Every UI-related change the harness makes announces itself inside Metaforge:
+
+- **Badge.** A red count badge, top right, showing unread changes.
+- **Panel.** Clicking it drops a collapsible bar listing each notable change as a titled summary; new ones highlighted.
+- **Navigate + highlight.** Clicking a change navigates to where it was made and visibly highlights/blinks the changed element, so the user sees exactly what the harness built for them.
+- Changes are recorded as they happen (pilot tab added, theme applied, tool built in, panel created) — the notification list is the build-out history, not a changelog written after the fact.
+
 A home PC running local models, a model router, a local chat page, and a phone app is one way to live at the higher levels — it is the proving ground this project was built on, used daily. But it is not the levels. The levels are what the companion can do, on whatever the person already has. The file is how anyone gets there from one click.
 
 ## The files it keeps
