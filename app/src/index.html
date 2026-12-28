@@ -53,6 +53,9 @@ const bridge = {
   // (Ollama, LM Studio, llama.cpp, a hosted endpoint, ...). The shell
   // stores neither the URL nor the key; the seed owns that config.
   modelProxy: (request) => invoke("model_proxy", { request }),
+  // Read-only Future AGI management API probe; the native shell can fetch
+  // across origins, the browser cannot.
+  futureAgiHealth: () => invoke("future_agi_health"),
 };
 
 async function loadApp(info) {

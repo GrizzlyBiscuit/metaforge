@@ -357,6 +357,40 @@ async fn model_proxy(request: ModelProxyRequest) -> Result<ModelProxyResponse, S
     Ok(ModelProxyResponse { status, body })
 }
 
+#[derive(Serialize)]
+struct FutureAgiProbe {
+    ok: bool,
+    status: u16,
+    body: String,
+}
+
+// Read-only probe for the Future AGI management API. The browser harness
+// cannot read a cross-origin /health response (CORS is not open), so the
+// native app asks the OS-side HTTP client instead. No credentials, no writes.
+#[tauri::command]
+async fn future_agi_health() -> Result<FutureAgiProbe, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|e| format!("cannot build HTTP client: {e}"))?;
+    let response = client
+        .get("http://127.0.0.1:8000/health")
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
+    let status = response.status().as_u16();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("cannot read response: {e}"))?;
+    let body = body.trim().to_string();
+    Ok(FutureAgiProbe {
+        ok: status == 200 && body.contains("Server is up"),
+        status,
+        body,
+    })
+}
+
 // ------------------------------------------------- metaforge:// protocol
 
 /// Read-only serving of touch-down folder files to the webview:
@@ -492,6 +526,7 @@ pub fn run() {
             write_touchdown_file,
             list_touchdown_files,
             model_proxy,
+            future_agi_health,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Metaforge");
