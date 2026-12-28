@@ -36,6 +36,16 @@ Each level is a capability, not a piece of hardware. The file you start with is 
 6. **Level 6 — It works while you are away.** Scheduled briefs and reminders that fire on their own clock, without the browser open.
 7. **Level 7 — It grows itself.** Every thing you ask for becomes part of it. The roadmap never ends; the file improves itself one request at a time.
 
+### Pilot tabs: how Level 7 grows (Matt, 2026-12-28)
+
+Self-building is not abstract. Every tool the harness tests gets a **pilot tab**:
+
+- **Roadmap first.** Each tab opens with a short roadmap for that tool: what it is, why it is being tested, the production-intended install (never a demo/dev bundle — no making something into a demo version of itself), the proof steps, and the keep/stop decision at the end.
+- **Pilot standard.** A pilot installs the production-intended version, measures idle cost, runs one real workload, and ends in an explicit keep/stop call. Nothing is left running by default; a pilot left alone is a failed pilot.
+- **Pass = built in.** On a successful test the tool is actually built into its tab — usable there, wired to the harness, not a link out or a status card. The tab becomes the tool's home: roadmap history above, working tool inside.
+- **Fail = recorded.** A failed or parked pilot keeps its tab with the verdict and evidence, so the harness remembers what it tried and why it stopped, instead of re-testing blind.
+- Tabs accumulate into the harness's capability surface: the command center is the sum of every pilot that passed.
+
 A home PC running local models, a model router, a local chat page, and a phone app is one way to live at the higher levels — it is the proving ground this project was built on, used daily. But it is not the levels. The levels are what the companion can do, on whatever the person already has. The file is how anyone gets there from one click.
 
 ## The files it keeps
