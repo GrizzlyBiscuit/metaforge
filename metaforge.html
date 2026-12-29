@@ -2597,7 +2597,7 @@
       // logs and history; POST keeps them in the body.
       var probe = await fetchWithTimeout(base + "/chat/completions", {
         method: "POST", headers: headers,
-        body: JSON.stringify({ model: modelId, messages: [{ role: "user", content: "Say OK. (" + probeNonce() + ")" }], max_tokens: 8, temperature: 0 }) // nonce: a cached fixed probe can false-prove a dead route
+        body: JSON.stringify({ model: modelId, messages: [{ role: "user", content: "Say OK. (" + probeNonce() + ")" }], max_tokens: 32, temperature: 0 }) // nonce: a cached fixed probe can false-prove a dead route
       }, 30000);
       if (probe.status === 402 || probe.status === 429) throw new Error("FREE_LIMIT");
       if (!probe.ok) throw new Error("Server answered " + probe.status);
@@ -2649,7 +2649,7 @@
         if (tier.key) headers["Authorization"] = "Bearer " + tier.key;
         var probe = await fetchWithTimeout(tier.base + "/chat/completions", {
           method: "POST", headers: headers,
-          body: JSON.stringify({ model: tier.model, messages: [{ role: "user", content: "Say OK. (" + probeNonce() + ")" }], max_tokens: 8, temperature: 0 })
+          body: JSON.stringify({ model: tier.model, messages: [{ role: "user", content: "Say OK. (" + probeNonce() + ")" }], max_tokens: 32, temperature: 0 })
         }, 30000);
         if (probe.status === 402 || probe.status === 429) throw new Error("FREE_LIMIT");
         if (!probe.ok) throw new Error("Server answered " + probe.status);
@@ -3005,7 +3005,7 @@
           var probe = await fetchWithTimeout(base + "/chat/completions", {
             method: "POST",
             headers: headers,
-            body: JSON.stringify({ model: ids[i], messages: [{ role: "user", content: "Say OK. (" + probeNonce() + ")" }], max_tokens: 8, temperature: 0 })
+            body: JSON.stringify({ model: ids[i], messages: [{ role: "user", content: "Say OK. (" + probeNonce() + ")" }], max_tokens: 32, temperature: 0 })
           }, 30000);
           if (probe.ok) {
             var pdata = await probe.json();
