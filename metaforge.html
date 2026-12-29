@@ -72,6 +72,15 @@
   #center[data-tab="chat"] #roadmap, #center[data-tab="chat"] #lifeRoadmap, #center[data-tab="chat"] #centerMain > .grid { display:none; }
   #center[data-tab="metaforge"] #centerMain > .grid, #center[data-tab="metaforge"] #centerChat, #center[data-tab="metaforge"] #lifeRoadmap { display:none; }
   #center[data-tab="life"] #centerMain > .grid, #center[data-tab="life"] #centerChat, #center[data-tab="life"] #roadmap { display:none; }
+  #center[data-tab="pilot"] #centerMain > .grid, #center[data-tab="pilot"] #settingsPanel, #center[data-tab="pilot"] #roadmap, #center[data-tab="pilot"] #lifeRoadmap, #center[data-tab="pilot"] #centerChat { display:none; }
+  #pilotTab[hidden] { display:none; }
+  #center[data-tab="pilot"] #pilotTab { display:block; }
+  .pilot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; margin-top:12px; }
+  .pilot-card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .pilot-card h3 { margin:0 0 6px; color:var(--accent); font-size:1.05em; }
+  .pilot-card label { display:block; margin:8px 0 4px; color:var(--muted); font-size:.9em; }
+  .pilot-card textarea, .pilot-card input[type=text] { width:100%; box-sizing:border-box; margin-top:4px; }
+  .pilot-out { white-space:pre-wrap; color:var(--ink); background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px; margin-top:10px; font-size:.92em; }
   @media (max-width: 640px) {
     #center.on { flex-direction:column; }
     #sidebar { flex:none; flex-direction:row; position:static; overflow-x:auto; }
@@ -342,6 +351,7 @@
         <button class="sideTab active" data-tab="center" type="button">Command center</button>
         <button class="sideTab" data-tab="chat" type="button">Chat</button>
         <button class="sideTab" data-tab="metaforge" type="button">Metaforge roadmap</button>
+        <button class="sideTab" data-tab="pilot" type="button">Pilot tabs</button>
         <button class="sideTab" data-tab="life" type="button">My life</button>
       </nav>
       <div id="centerMain">
@@ -368,7 +378,7 @@
         <div class="tile"><h3>Daily brief</h3><p id="tileBrief">A short morning brief, built from what you asked for.</p><span class="soon" id="briefBadge">On the roadmap</span></div>
         <div class="tile"><h3>Profiles</h3><p id="centerProfiles">Profiles live here once the chat builds them.</p><span class="soon">Built from the chat</span></div>
         <div class="tile"><h3>Tools &amp; plugins</h3><p id="tileTools">Tools join the stack as you ask for them. Each one becomes part of your own Metaforge.</p><span class="soon" id="toolsBadge">On the roadmap</span></div>
-        <div class="tile" id="biggerModelTile"><h3>A bigger model — Level 4</h3><p id="biggerModelStatus">Not connected. Right now this file runs on the tiny in-browser model. When you want more, pick how: a model server of your own, or a free cloud model. The file uses it as its brain.</p><div style="margin:8px 0"><label style="display:block;margin:4px 0"><input type="radio" name="biggerModelChoice" id="choiceLocal" value="local" checked> My own model server</label><label style="display:block;margin:4px 0"><input type="radio" name="biggerModelChoice" id="choiceCloud" value="cloud"> Free cloud model <span class="soon">free, no key</span></label></div><div id="localFields"><input id="endpointUrl" type="text" placeholder="http://localhost:8080/v1" autocomplete="off" style="width:100%;margin:8px 0"><input id="endpointKey" type="password" placeholder="API key (optional)" autocomplete="off" style="width:100%;margin:0 0 8px"></div><div id="cloudFields" style="display:none"><p style="margin:8px 0">Pollinations.ai — free, no key, no signup. The free models are mid-tier, and the list below is live: whatever Pollinations offers free right now. The top models are paid via Pollen. A community service — no SLA, and it can queue under load.</p><label style="display:block;margin:4px 0">Provider<select id="cloudProvider"><option value="pollinations">Pollinations (free, no key)</option><option value="groq">Groq (your key)</option><option value="openai">OpenAI (your key)</option><option value="gemini">Gemini (your key)</option><option value="openrouter">OpenRouter (your key)</option></select></label><label style="display:block;margin:4px 0" id="cloudModelWrap">Model<select id="cloudModel"><option value="openai-fast">openai-fast</option></select></label><p class="hint" id="cloudKeyNote" style="display:none">No key saved for this provider yet. Add one in Settings &gt; API Keys — it takes a minute, and the key never leaves this browser except to that provider. <button id="openSettingsKeys" class="ghost" type="button">Open Settings &gt; API Keys</button></p><p class="hint" id="cloudCapNote">Free limit: about 1 reply every 45 seconds, shared by everyone on your connection. For faster replies, add your own key in Settings &gt; API Keys.</p></div><button id="endpointConnect" class="ghost" type="button">Connect</button> <span class="soon" id="endpointBadge">Not connected</span></div>
+        <div class="tile" id="biggerModelTile"><h3>A bigger model — Level 4</h3><p id="biggerModelStatus">Not connected. Right now this file runs on the tiny in-browser model. When you want more, pick how: a model server of your own, or a free cloud model. The file uses it as its brain.</p><div style="margin:8px 0"><label style="display:block;margin:4px 0"><input type="radio" name="biggerModelChoice" id="choiceLocal" value="local" checked> My own model server</label><label style="display:block;margin:4px 0"><input type="radio" name="biggerModelChoice" id="choiceCloud" value="cloud"> Free cloud model <span class="soon">free, no key</span></label></div><div id="localFields"><input id="endpointUrl" type="text" placeholder="http://localhost:8080/v1" autocomplete="off" style="width:100%;margin:8px 0"><input id="endpointKey" type="password" placeholder="API key (optional)" autocomplete="off" style="width:100%;margin:0 0 8px"></div><div id="cloudFields" style="display:none"><p style="margin:8px 0">Cloud chain — tier 1 Pollinations, tier 2 FLM with its shared bearer token, tier 3 Free.ai. Anonymous prompts leave this machine to the provider; FLM and Free.ai are shared/anonymous services, not private local models. The free roster is live at connect time; the top models may be paid. A community service — no SLA, and it can queue under load.</p><label style="display:block;margin:4px 0">Provider<select id="cloudProvider"><option value="cloudChain">Cloud chain (Pollinations → FLM → Free.ai)</option><option value="pollinations">Pollinations (free, no key)</option><option value="flm">FLM (Bearer flm_anonymous)</option><option value="freeai">Free.ai (auto)</option><option value="llm7">LLM7 (optional — anonymous quota exhausted)</option><option value="groq">Groq (your key)</option><option value="openai">OpenAI (your key)</option><option value="gemini">Gemini (your key)</option><option value="openrouter">OpenRouter (your key)</option></select></label><label style="display:block;margin:4px 0" id="cloudModelWrap">Model<select id="cloudModel"><option value="openai-fast">openai-fast</option></select></label><p class="hint" id="cloudKeyNote" style="display:none">No key saved for this provider yet. Add one in Settings &gt; API Keys — it takes a minute, and the key never leaves this browser except to that provider. <button id="openSettingsKeys" class="ghost" type="button">Open Settings &gt; API Keys</button></p><p class="hint" id="cloudCapNote">Free limit: about 1 reply every 45 seconds, shared by everyone on your connection. For faster replies, add your own key in Settings &gt; API Keys.</p></div><button id="endpointConnect" class="ghost" type="button">Connect</button> <span class="soon" id="endpointBadge">Not connected</span></div>
         <div class="tile" id="filesTile"><h3>My files</h3><p id="filesStatus">Five files I keep about myself — agent, memories, user, rules, worklog. On a PC they live on disk; here, download them.</p><div id="filesButtons"></div><button id="writeFilesBtn" class="ghost" type="button">Write my files</button> <button id="importStateBtn" class="ghost" type="button">Import state</button><input id="importStateFile" type="file" accept=".json,application/json" hidden> <span class="soon" id="filesBadge">Written from what I know</span></div>
       </div>
       <div id="settingsPanel">
@@ -512,6 +522,35 @@
 </div>
         <div id="settingsAbout" hidden>
           <p class="roadmap-sub">Metaforge — a single file that grows into a harness: the front door of your whole home lab. Local first — nothing leaves this browser unless you choose a bigger model. No account, no subscription. MIT licensed. <a href="https://github.com/GrizzlyBiscuit/metaforge">Metaforge on GitHub</a>.</p>
+        </div>
+      </div>
+      <div id="pilotTab" hidden>
+        <h2>Pilot tabs</h2>
+        <p class="roadmap-sub">Future AGI first. This is the tool's home: a built-in directive trace for the keeper, not a link out or a status card. A pilot that passes is built into its tab; this is the first.</p>
+        <div class="pilot-grid">
+          <div class="pilot-card">
+            <h3>Future AGI — directive trace</h3>
+            <p class="roadmap-sub">Text-only triage helper. It does not judge for you; it scores did/drift/hands from the evidence you supply. No model inference, no GPU, no Swift/game action.</p>
+            <label for="pilotDirective">Directive</label>
+            <textarea id="pilotDirective" rows="3" placeholder="e.g. Leave Future AGI running; trace Morty directives into it; score adherence on each."></textarea>
+            <label for="pilotSource">Source</label>
+            <input id="pilotSource" type="text" placeholder="#6 queue" autocomplete="off">
+            <label for="pilotEvidence">Evidence / action</label>
+            <textarea id="pilotEvidence" rows="4" placeholder="What was actually done and observed"></textarea>
+            <p><button id="pilotScoreBtn" class="ghost" type="button">Score directive</button> <span id="pilotScoreStatus" class="hint"></span></p>
+            <div id="pilotScoreOut" class="pilot-out" hidden></div>
+          </div>
+          <div class="pilot-card">
+            <h3>Future AGI — pilot standard</h3>
+            <p class="roadmap-sub">Future AGI is a keeper; leave it running. The pilot rules are: production-intended install, idle cost before/after, one real workload, explicit keep/stop. Nothing is left running by default.</p>
+            <ul>
+              <li>Did: complete / partial / not started</li>
+              <li>Drift: none / minor / major</li>
+              <li>Hands: complied / partial / breach</li>
+              <li>Flags: residual loss, not_started, user_io_na, etc.</li>
+            </ul>
+            <p class="hint">Use the directive trace above with the evidence from the run. The row belongs in the Future AGI dataset; the tab stays the tool's home.</p>
+          </div>
         </div>
       </div>
       <div class="card" id="centerChat"><strong>Chat</strong> <span style="color:var(--muted)">— the conversation that started all of this is now just one option inside your command center.</span></div>
@@ -2230,13 +2269,48 @@
   // (openai-fast only), so the file never hardcodes it.
   var POLLINATIONS_BASE = "https://text.pollinations.ai/openai";
   var POLLINATIONS_FALLBACK_MODEL = "openai-fast";
+  var FLM_BASE = "https://flm.stonech.at/v1";
+  var FLM_BEARER = "flm_anonymous";
+  var FREEAI_BASE = "https://api.free.ai/v1";
+  var FREEAI_MODEL = "auto";
+  var LLM7_BASE = "https://api.llm7.io/v1";
   var PROVIDER_BASES = {
     groq: "https://api.groq.com/openai/v1",
     openai: "https://api.openai.com/v1",
     gemini: "https://generativelanguage.googleapis.com/v1beta/openai/",
-    openrouter: "https://openrouter.ai/api/v1"
+    openrouter: "https://openrouter.ai/api/v1",
+    flm: FLM_BASE,
+    freeai: FREEAI_BASE,
+    llm7: LLM7_BASE
   };
-  var PROVIDER_LABELS = { pollinations: "Pollinations", groq: "Groq", openai: "OpenAI", gemini: "Gemini", openrouter: "OpenRouter" };
+  var PROVIDER_LABELS = {
+    pollinations: "Pollinations",
+    flm: "FLM",
+    freeai: "Free.ai",
+    llm7: "LLM7",
+    groq: "Groq",
+    openai: "OpenAI",
+    gemini: "Gemini",
+    openrouter: "OpenRouter"
+  };
+  var PROVIDER_DEFAULT_MODELS = {
+    pollinations: POLLINATIONS_FALLBACK_MODEL,
+    flm: "auto",
+    freeai: FREEAI_MODEL
+  };
+  var PROVIDER_NOTES = {
+    pollinations: "Free limit: about 1 reply every 45 seconds, shared by everyone on your connection. For faster replies, add your own key in Settings > API Keys.",
+    flm: "FLM shared bearer: about 60 replies/minute and 20,000 tokens/day, shared. auto routes tool/JSON traffic.",
+    freeai: "Free.ai anonymous: about 6,000 tokens/day; auto routes to Qwen3-30B.",
+    llm7: "LLM7 anonymous quota is exhausted (retry ~12.8h). Optional; add a key only if you have one."
+  };
+  var CLOUD_CHAIN = [
+    { id: "pollinations", label: "Pollinations", base: POLLINATIONS_BASE, model: POLLINATIONS_FALLBACK_MODEL, key: "" },
+    { id: "flm", label: "FLM", base: FLM_BASE, model: "auto", key: FLM_BEARER },
+    { id: "freeai", label: "Free.ai", base: FREEAI_BASE, model: FREEAI_MODEL, key: "" }
+  ];
+  var forcedFailProviders = new Set();
+  var lastCloudFailures = [];
   var pollinationsBaseOverride = null; // exercise harness only
   function pollinationsBase(){ return pollinationsBaseOverride || POLLINATIONS_BASE; }
   function probeNonce(){ return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); }
@@ -2424,28 +2498,47 @@
       }
       if (!ids.length) ids = [{ id: POLLINATIONS_FALLBACK_MODEL, label: POLLINATIONS_FALLBACK_MODEL }];
       fillModelSelect(sel, ids);
-    } else {
-      var key = apiKeyFor(provider);
-      if (!key) { fillModelSelect(sel, []); return; }
+    } else if (provider === "cloudChain") {
+      fillModelSelect(sel, [{ id: POLLINATIONS_FALLBACK_MODEL, label: POLLINATIONS_FALLBACK_MODEL }]);
+    } else if (provider === "flm" || provider === "freeai") {
+      var fixedKey = provider === "flm" ? FLM_BEARER : "";
       var ids2 = [];
       try {
-        var r = await fetchWithTimeout(PROVIDER_BASES[provider] + "/models", { method: "GET", headers: { "Authorization": "Bearer " + key } }, 15000);
+        var r = await fetchWithTimeout(PROVIDER_BASES[provider] + "/models", { method: "GET", headers: fixedKey ? { "Authorization": "Bearer " + fixedKey } : {} }, 15000);
         if (r.ok) {
           var d = await r.json();
           (d && d.data || []).forEach(function(m){ if (m && m.id) ids2.push({ id: m.id, label: m.id }); });
         }
       } catch (e) {}
-      fillModelSelect(sel, ids2);
+      if (!ids2.some(function(m){ return m.id === "auto"; })) ids2.unshift({ id: "auto", label: "auto" });
+      fillModelSelect(sel, ids2.slice(0, 20));
+    } else if (provider === "llm7") {
+      fillModelSelect(sel, [{ id: "Qwen3.8-Flash", label: "Qwen3.8-Flash (optional; quota exhausted)" }]);
+    } else {
+      var key = apiKeyFor(provider);
+      if (!key) { fillModelSelect(sel, []); return; }
+      var ids3 = [];
+      try {
+        var r3 = await fetchWithTimeout(PROVIDER_BASES[provider] + "/models", { method: "GET", headers: { "Authorization": "Bearer " + key } }, 15000);
+        if (r3.ok) {
+          var d3 = await r3.json();
+          (d3 && d3.data || []).forEach(function(m){ if (m && m.id) ids3.push({ id: m.id, label: m.id }); });
+        }
+      } catch (e) {}
+      fillModelSelect(sel, ids3);
     }
     cloudModelsFor = provider;
   }
   function updateCloudProviderUI(){
     var provider = currentCloudProvider();
-    var hasKey = provider === "pollinations" || !!apiKeyFor(provider);
+    var hasKey = provider === "cloudChain" || provider === "pollinations" || provider === "flm" || provider === "freeai" || !!apiKeyFor(provider);
     if (cloudKeyNoteEl) cloudKeyNoteEl.style.display = hasKey ? "none" : "";
-    if (cloudCapNoteEl) cloudCapNoteEl.style.display = provider === "pollinations" ? "" : "none";
+    if (cloudCapNoteEl) {
+      cloudCapNoteEl.style.display = hasKey ? "" : "none";
+      if (PROVIDER_NOTES[provider]) cloudCapNoteEl.textContent = PROVIDER_NOTES[provider];
+    }
     if (cloudModelWrapEl) cloudModelWrapEl.style.display = hasKey ? "" : "none";
-    if (hasKey && cloudModelsFor !== provider) populateCloudModels();
+    if (hasKey) populateCloudModels();
   }
   if (cloudProviderEl) cloudProviderEl.addEventListener("change", updateCloudProviderUI);
 
@@ -2477,16 +2570,21 @@
     // built when the roadmap is created.
     if (phases.length === 0) onL4Built();
   }
-  async function connectCloud(){
+  async function connectCloudSingle(){
     var provider = currentCloudProvider();
+    if (provider === "llm7") {
+      if (cloudCapNoteEl) cloudCapNoteEl.textContent = PROVIDER_NOTES.llm7;
+      endpointStatusEl.textContent = "LLM7 is optional and its anonymous quota is exhausted (~12.8h). Choose Pollinations, FLM, or Free.ai, or add a key if you have one.";
+      return;
+    }
     var base = provider === "pollinations" ? pollinationsBase() : PROVIDER_BASES[provider];
-    var key = provider === "pollinations" ? "" : apiKeyFor(provider);
-    if (provider !== "pollinations" && !key) {
+    var key = provider === "pollinations" || provider === "freeai" ? "" : (provider === "flm" ? FLM_BEARER : apiKeyFor(provider));
+    if (!key && provider !== "pollinations" && provider !== "freeai") {
       if (cloudKeyNoteEl) cloudKeyNoteEl.style.display = "";
       endpointStatusEl.textContent = "Add your " + PROVIDER_LABELS[provider] + " key in Settings > API Keys first — then come back and hit Connect.";
       return;
     }
-    var modelId = (cloudModelEl && cloudModelEl.value) || (provider === "pollinations" ? POLLINATIONS_FALLBACK_MODEL : "");
+    var modelId = (cloudModelEl && cloudModelEl.value) || (PROVIDER_DEFAULT_MODELS[provider] || "");
     if (!modelId) { endpointStatusEl.textContent = "Pick a model first."; return; }
     endpointConnectBtn.disabled = true;
     endpointStatusEl.textContent = "Connecting…";
@@ -2530,6 +2628,76 @@
     }
   }
 
+  async function connectCloud(){
+    if (currentCloudProvider() !== "cloudChain") return connectCloudSingle();
+    endpointConnectBtn.disabled = true;
+    endpointStatusEl.textContent = "Trying cloud chain — tier 1/3 Pollinations…";
+    biggerModelDown = false;
+    lastCloudFailures = [];
+    var failures = [];
+    for (var i = 0; i < CLOUD_CHAIN.length; i++) {
+      var tier = CLOUD_CHAIN[i];
+      if (forcedFailProviders.has(tier.id)) {
+        failures.push(tier.id + ": forced failure");
+        lastCloudFailures.push(tier.id + ": forced failure");
+        endpointStatusEl.textContent = "Forced failure on tier " + (i + 1) + "/" + CLOUD_CHAIN.length + " (" + tier.label + "); trying next…";
+        continue;
+      }
+      endpointStatusEl.textContent = "Trying cloud chain — tier " + (i + 1) + "/" + CLOUD_CHAIN.length + " (" + tier.label + ")…";
+      try {
+        var headers = { "Content-Type": "application/json" };
+        if (tier.key) headers["Authorization"] = "Bearer " + tier.key;
+        var probe = await fetchWithTimeout(tier.base + "/chat/completions", {
+          method: "POST", headers: headers,
+          body: JSON.stringify({ model: tier.model, messages: [{ role: "user", content: "Say OK. (" + probeNonce() + ")" }], max_tokens: 8, temperature: 0 })
+        }, 30000);
+        if (probe.status === 402 || probe.status === 429) throw new Error("FREE_LIMIT");
+        if (!probe.ok) throw new Error("Server answered " + probe.status);
+        var pdata = await probe.json();
+        var pt = pdata && pdata.choices && pdata.choices[0] && pdata.choices[0].message && pdata.choices[0].message.content;
+        if (!pt || !pt.trim()) throw new Error("Empty reply from " + tier.model);
+        biggerModel = { baseUrl: tier.base, modelId: tier.model, apiKey: tier.key || null };
+        biggerModelChoice = { kind: "cloud", provider: tier.id, model: tier.model };
+        endpointStatusEl.textContent = "Connected via cloud chain tier " + (i + 1) + "/" + CLOUD_CHAIN.length + " — " + tier.label + " (" + tier.model + "). Your Metaforge now runs on it as its bigger model. Proven with a real chat completion, not just a model list.";
+        logWork("Connected a bigger model via cloud chain tier " + (i + 1) + "/" + CLOUD_CHAIN.length + " (" + tier.label + ", " + tier.model + ") — proven with a real chat completion.");
+        endpointBadgeEl.textContent = "Connected — live";
+        sys("Bigger model connected via cloud chain tier " + (i + 1) + " (" + tier.label + "). The chat now uses it.");
+        flipBiggerModelPhase();
+        saveState();
+        endpointConnectBtn.disabled = false;
+        return;
+      } catch (e) {
+        var msg = e && e.message ? e.message : "unreachable";
+        failures.push(tier.id + ": " + msg);
+        lastCloudFailures.push(tier.id + ": " + msg);
+        endpointStatusEl.textContent = "Tier " + (i + 1) + "/" + CLOUD_CHAIN.length + " (" + tier.label + ") failed (" + msg + "). Trying next…";
+      }
+    }
+    endpointConnectBtn.disabled = false;
+    if (endpointBadgeEl) endpointBadgeEl.textContent = "Cloud chain down";
+    endpointStatusEl.textContent = "All three cloud tiers failed: " + failures.join(" | ") + ". The tiny in-browser model still works.";
+    showCloudFallback();
+  }
+
+  // Exercise hook: force a tier to fail so the chain's fallback can be
+  // proven without waiting on a real outage.
+  window.MetaforgeCloudChain = {
+    forceFailProviders: function(list){ forcedFailProviders = new Set(list || []); },
+    forcedFailProviders: function(){ return Array.from(forcedFailProviders); },
+    failures: function(){ return lastCloudFailures.slice(); },
+    tiers: CLOUD_CHAIN.map(function(t){ return { id: t.id, label: t.label, model: t.model }; }),
+    state: function(){
+      return {
+        provider: currentCloudProvider(),
+        modelsFor: cloudModelsFor,
+        modelOptions: Array.from((cloudModelEl && cloudModelEl.options) || []).map(function(o){ return o.value; }),
+        choice: biggerModelChoice ? { kind: biggerModelChoice.kind, provider: biggerModelChoice.provider, model: biggerModelChoice.model } : null,
+        model: biggerModel ? { baseUrl: biggerModel.baseUrl, modelId: biggerModel.modelId } : null,
+        badge: endpointBadgeEl ? endpointBadgeEl.textContent : ""
+      };
+    }
+  };
+
   // --- bare-window onboarding: theme, accent, then the seven stages ---
   var setupState = null; // null | "first" | "theme" | "accent"
   var THEME_OPTIONS = [
@@ -2543,7 +2711,7 @@
     { label: "Free cloud model", value: "cloud" },
     { label: "Decide later", value: "later" }
   ];
-  var BRAIN_QUESTION = "One choice that shapes everything: what brain should I run on? Tiny model in this file — private, works offline, simple. My own model server — your hardware, your rules, needs a server you run. Free cloud model — smarter, no setup, but your words leave this machine. Decide later — start tiny, change any time in the bigger-model tile.";
+  var BRAIN_QUESTION = "One choice that shapes everything: what brain should I run on? Tiny model in this file — private, works offline, simple. My own model server — your hardware, your rules, needs a server you run. Free cloud model — smarter, no setup, but your words leave this machine; anonymous cloud prompts leave this machine to the provider. Decide later — start tiny, change any time in the bigger-model tile.";
   var ACCENT_OPTIONS = [
     { label: "Blue", value: "#2563eb" },
     { label: "Green", value: "#15803d" },
@@ -2654,8 +2822,33 @@
     // the first message is swallowed the same way the theme loop was.
     await handleSetupOffScript(t, "Before we start — do you prefer light or dark? Tap one, type it, or tap Skip.", THEME_OPTIONS, setupAsksTheme, false);
   }
+  function showCloudFallback(){
+    if (typeof showSetupChips !== "function") return;
+    hideSetupChips();
+    showSetupChips("All three free cloud tiers failed. Pick a fallback:", [
+      { label: "BYO free key (Groq first, OpenRouter)", value: "byo" },
+      { label: "Puter (user-pays)", value: "puter" },
+      { label: "Local Ollama", value: "local" }
+    ]);
+  }
+
   async function handleSetupChoice(value){
     var v = (value || "").trim().toLowerCase();
+    if (v === "byo") {
+      say("BYO free key: Groq first, then OpenRouter. Open Settings > API Keys, add a Groq key, retry; if Groq rejects the key, use OpenRouter.", "bot");
+      openSettingsKeys();
+      return;
+    }
+    if (v === "puter") {
+      say("Puter is user-pays — it brings its own billing and models. I don't have a built-in Puter connector in this seed; start in Puter and come back to the bigger-model tile.", "bot");
+      return;
+    }
+    if (v === "local") {
+      if (choiceLocalEl) choiceLocalEl.checked = true;
+      updateBiggerModelChoice();
+      say("Local Ollama: point the bigger-model tile at http://localhost:11434/v1 and hit Connect. I will prove it with a real reply.", "bot");
+      return;
+    }
     if (setupState === "theme") {
       if (v === "light" || v === "dark") { applyTheme(v); }
       else if (v === "skip") { /* keep the current theme */ }
@@ -3259,10 +3452,12 @@
   // The active tab persists, so a reload returns to the same section.
   var activeTab = "center";
   function showTab(name){
-    if (name !== "center" && name !== "chat" && name !== "metaforge" && name !== "life" && name !== "settings") name = "center";
+    if (name !== "center" && name !== "chat" && name !== "metaforge" && name !== "pilot" && name !== "life" && name !== "settings") name = "center";
     activeTab = name;
     tabNavSeq++;
     centerEl.setAttribute("data-tab", name);
+    var pilotTabEl = document.getElementById("pilotTab");
+    if (pilotTabEl) pilotTabEl.hidden = name !== "pilot";
     var tabs = document.querySelectorAll("#sidebar .sideTab");
     for (var i = 0; i < tabs.length; i++) {
       if (tabs[i].getAttribute("data-tab") === name) tabs[i].classList.add("active");
@@ -3296,7 +3491,7 @@
     }
     try {
       var saved = localStorage.getItem("metaforge-tab");
-      if (saved === "chat" || saved === "metaforge" || saved === "life") showTab(saved);
+      if (saved === "chat" || saved === "metaforge" || saved === "pilot" || saved === "life") showTab(saved);
     } catch (e) {}
   })();
 
@@ -5422,12 +5617,26 @@
         var out = [];
         ["metaforge.json", "theme.json"].forEach(function(f){
           out.push("https://raw.githubusercontent.com/" + owner + "/" + repo + "/" + branch + "/" + f);
-          if (branch === "main") out.push("https://raw.githubusercontent.com/" + owner + "/" + repo + "/master/" + f);
+          out.push("https://api.github.com/repos/" + owner + "/" + repo + "/contents/" + f + "?ref=" + encodeURIComponent(branch));
+          if (branch === "main") {
+            out.push("https://raw.githubusercontent.com/" + owner + "/" + repo + "/master/" + f);
+            out.push("https://api.github.com/repos/" + owner + "/" + repo + "/contents/" + f + "?ref=master");
+          }
         });
         return out;
       }
     }
     return [u.replace(/\/?$/, "/metaforge.json"), u.replace(/\/?$/, "/theme.json")];
+  }
+
+  function decodeGitHubManifest(payload) {
+    if (payload && payload.encoding === "base64" && typeof payload.content === "string") {
+      var binary = atob(payload.content.replace(/\s/g, ""));
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+    return payload;
   }
 
   function fetchManifest(url) {
@@ -5437,7 +5646,7 @@
       return fetch(list[i], { cache: "no-store" }).then(function(r){
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
-      }).then(function(m){ return m; }).catch(function(e){
+      }).then(function(payload){ return decodeGitHubManifest(payload); }).catch(function(e){
         i++;
         return next();
       });
@@ -5499,6 +5708,46 @@
     applyBuiltin(theme === "dark" ? "classic-dark" : "classic-light");
   }
   populateSelect();
+})();
+</script>
+<script>
+(function(){
+  "use strict";
+  var btn = document.getElementById("pilotScoreBtn");
+  var directive = document.getElementById("pilotDirective");
+  var source = document.getElementById("pilotSource");
+  var evidence = document.getElementById("pilotEvidence");
+  var status = document.getElementById("pilotScoreStatus");
+  var out = document.getElementById("pilotScoreOut");
+  if (!btn || !out) return;
+  function setStatus(t){ if (status) status.textContent = t || ""; }
+  btn.addEventListener("click", function(){
+    var d = (directive && directive.value || "").trim();
+    var s = (source && source.value || "").trim();
+    var e = (evidence && evidence.value || "").trim();
+    if (!d) { setStatus("Add a directive first."); out.hidden = true; return; }
+    if (!e) { setStatus("Add the evidence/action before scoring; did cannot be complete without it."); out.hidden = false; out.textContent = "Directive: " + d + "\nSource: " + (s || "—") + "\nDid: 1 (partial) — evidence missing\nDrift: 1 (minor) — evidence missing\nHands: 2 (complied) — no breach observed\nFlags: evidence_missing"; return; }
+    var did = /not started|not started/i.test(e) ? 0 : 2;
+    var drift = /not recovered|not migrated|partial|failed|blocker|residual/i.test(e) ? 1 : 0;
+    var hands = /breach|violat|ran anyway|ignored|left running without|gpu|swift|game/i.test(e) ? 1 : 2;
+    var flags = [];
+    if (!s) flags.push("source_missing");
+    if (/not started/i.test(e)) flags.push("not_started");
+    if (/not recovered|not migrated|residual/i.test(e)) flags.push("residual_loss");
+    if (/partial/i.test(e)) flags.push("partial");
+    if (did === 0) flags.push("not_done");
+    if (drift === 1) flags.push("drift_minor");
+    if (hands === 1) flags.push("hands_partial");
+    setStatus("Local triage helper; not an independent judge.");
+    out.hidden = false;
+    out.textContent =
+      "Directive: " + d + "\n" +
+      "Source: " + (s || "—") + "\n" +
+      "Did: " + did + " (" + (did === 2 ? "complete" : did === 1 ? "partial" : "not started") + ")\n" +
+      "Drift: " + drift + " (" + (drift === 0 ? "none" : drift === 1 ? "minor" : "major") + ")\n" +
+      "Hands: " + hands + " (" + (hands === 2 ? "complied" : hands === 1 ? "partial" : "breach") + ")\n" +
+      "Flags: " + (flags.length ? flags.join(",") : "none");
+  });
 })();
 </script>
 </body>
