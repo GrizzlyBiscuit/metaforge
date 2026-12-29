@@ -256,6 +256,20 @@
     #center.on { align-items:stretch; }
     #sidebar { max-width:100%; }
   }
+/* Theme packs: tokens only (colors/radius/font/accent), never code. */
+  .theme-pack-select, .theme-pack-loader { font: inherit; }
+  .theme-pack-select { max-width:220px; padding:6px 8px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); }
+  .theme-pack-loader { margin-left:auto; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .theme-pack-loader summary { cursor:pointer; color:var(--muted); font-size:.88em; }
+  .theme-pack-loader input[type=url] { width:min(340px, 52vw); padding:6px 8px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); }
+  .theme-pack-status { color:var(--muted); font-size:.84em; }
+  body { font-family: var(--mf-font, system-ui, -apple-system, "Segoe UI", sans-serif); }
+  button, .card, .profile, .msg, input, select, textarea { border-radius: var(--mf-radius, 10px); }
+  @media (max-width:640px) {
+    .theme-pack-loader { width:100%; margin-left:0; }
+    .theme-pack-select { max-width:100%; }
+    .theme-pack-loader input[type=url] { width:100%; }
+  }
 </style>
 </head>
 <body>
@@ -265,6 +279,13 @@
   <div class="scroll" id="scrollArea">
     <div class="theme-bar">
       <button id="themeToggle" class="ghost" type="button">Dark mode</button>
+      <select id="themePackSelect" class="theme-pack-select" aria-label="Theme pack"></select>
+      <details class="theme-pack-loader">
+        <summary>Load pack</summary>
+        <input id="themePackUrl" type="url" placeholder="https://github.com/... or .../metaforge.json" autocomplete="off">
+        <button id="applyThemePackUrl" class="ghost" type="button">Load</button>
+        <span id="themePackStatus" class="theme-pack-status" role="status"></span>
+      </details>
       <span class="label">Accent:</span>
       <span class="swatches" id="swatches">
         <button class="swatch active" type="button" data-accent="#2563eb" style="background:#2563eb" aria-label="Blue"></button>
@@ -5213,6 +5234,272 @@
   document.querySelectorAll("input,select,textarea,button").forEach(function(el){
     if(!el.getAttribute("aria-label") && el.id) el.setAttribute("aria-label", el.id.replace(/([A-Z])/g," $1"));
   });
+</script>
+<script>
+(function(){
+  "use strict";
+  // Theme packs are token manifests only: colors/radius/font/accent. No code execution.
+  var BUILTIN_THEMES = {
+    "classic-light": {
+      name: "Classic Light", key: "light",
+      tokens: {
+        colors: { bg:"#ffffff", panel:"#f4f4f4", panel2:"#e9e9e9", ink:"#171717", muted:"#595959", line:"#d9d9d9", accent:"#2563eb", "on-accent":"#ffffff", green:"#15803d", rose:"#b91c1c" },
+        radius: "10px",
+        font: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
+        accent: "#2563eb"
+      }
+    },
+    "classic-dark": {
+      name: "Classic Dark", key: "dark",
+      tokens: {
+        colors: { bg:"#121212", panel:"#1d1d1d", panel2:"#2a2a2a", ink:"#f2f2f2", muted:"#a8a8a8", line:"#3d3d3d", accent:"#3b82f6", "on-accent":"#ffffff", green:"#4ade80", rose:"#f87171" },
+        radius: "10px",
+        font: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
+        accent: "#3b82f6"
+      }
+    },
+    "forge-dark": {
+      name: "Forge Dark", key: "forge-dark",
+      tokens: {
+        colors: { bg:"#0d0b10", panel:"#17131c", panel2:"#221b28", ink:"#f6efe3", muted:"#b9a897", line:"#3a2d3d", accent:"#ff7a1a", "on-accent":"#140b06", green:"#7ee787", rose:"#ff6b6b" },
+        radius: "12px",
+        font: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        accent: "#ff7a1a"
+      }
+    },
+    "paper-light": {
+      name: "Paper Light", key: "paper-light",
+      tokens: {
+        colors: { bg:"#f6f1e7", panel:"#fffaf0", panel2:"#ece2d2", ink:"#2b2620", muted:"#6b6257", line:"#d8cbb8", accent:"#8a5a2b", "on-accent":"#fffaf0", green:"#2f6b3a", rose:"#a33a3a" },
+        radius: "14px",
+        font: "Georgia, \"Times New Roman\", serif",
+        accent: "#8a5a2b"
+      }
+    },
+    "terminal": {
+      name: "Terminal", key: "terminal",
+      tokens: {
+        colors: { bg:"#050805", panel:"#0b120b", panel2:"#101a10", ink:"#b7f7c1", muted:"#6fae7c", line:"#1f3a22", accent:"#39ff14", "on-accent":"#041004", green:"#7cffb2", rose:"#ff6b6b" },
+        radius: "4px",
+        font: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        accent: "#39ff14"
+      }
+    },
+    "synthwave": {
+      name: "Synthwave", key: "synthwave",
+      tokens: {
+        colors: { bg:"#12081f", panel:"#1d1033", panel2:"#2a1747", ink:"#ffe9ff", muted:"#c9a7ff", line:"#4a2a6b", accent:"#ff2bd6", "on-accent":"#140014", green:"#00e5ff", rose:"#ff4d6d" },
+        radius: "18px",
+        font: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
+        accent: "#ff2bd6"
+      }
+    },
+    "high-contrast": {
+      name: "High Contrast", key: "high-contrast",
+      tokens: {
+        colors: { bg:"#000000", panel:"#0a0a0a", panel2:"#111111", ink:"#ffffff", muted:"#dddddd", line:"#ffffff", accent:"#ffd400", "on-accent":"#000000", green:"#00ff66", rose:"#ff4d4d" },
+        radius: "2px",
+        font: "system-ui, -apple-system, \"Segoe UI\", sans-serif",
+        accent: "#ffd400"
+      }
+    }
+  };
+  var STORAGE_PACK = "metaforge-theme-pack";
+  var STORAGE_PACKS = "metaforge-theme-packs";
+  var select = document.getElementById("themePackSelect");
+  var urlInput = document.getElementById("themePackUrl");
+  var loadBtn = document.getElementById("applyThemePackUrl");
+  var statusEl = document.getElementById("themePackStatus");
+  var toggle = document.getElementById("themeToggle");
+  var activePack = null;
+
+  function setStatus(text){ if (statusEl) statusEl.textContent = text || ""; }
+
+  function normalizeManifest(manifest, sourceUrl) {
+    if (!manifest || typeof manifest !== "object") throw new Error("Manifest is not a JSON object");
+    var tokens = manifest.tokens || manifest;
+    var colors = tokens.colors || tokens;
+    if (!colors || typeof colors !== "object") throw new Error("Manifest has no colors object");
+    var accent = tokens.accent || colors.accent;
+    if (!accent) throw new Error("Manifest has no accent color");
+    return {
+      name: manifest.name || manifest.id || "Community pack",
+      key: "community",
+      builtin: false,
+      url: sourceUrl,
+      tokens: {
+        colors: {
+          bg: colors.bg || colors.background || "#ffffff",
+          panel: colors.panel || colors.surface || "#f4f4f4",
+          panel2: colors.panel2 || colors.surfaceAlt || "#e9e9e9",
+          ink: colors.ink || colors.text || "#171717",
+          muted: colors.muted || colors.subtext || "#595959",
+          line: colors.line || colors.border || "#d9d9d9",
+          accent: accent,
+          "on-accent": colors["on-accent"] || colors.onAccent || "#ffffff",
+          green: colors.green || "#15803d",
+          rose: colors.rose || "#b91c1c"
+        },
+        radius: tokens.radius || "10px",
+        font: tokens.font || "system-ui, -apple-system, \"Segoe UI\", sans-serif",
+        accent: accent
+      }
+    };
+  }
+
+  function validPack(p) {
+    return !!p && !!p.name && p.tokens && p.tokens.colors && p.tokens.colors.accent && p.tokens.radius && p.tokens.font;
+  }
+
+  function applyTokens(pack, key) {
+    var c = pack.tokens.colors;
+    var root = document.documentElement;
+    root.style.setProperty("--bg", c.bg);
+    root.style.setProperty("--panel", c.panel);
+    root.style.setProperty("--panel2", c.panel2);
+    root.style.setProperty("--ink", c.ink);
+    root.style.setProperty("--muted", c.muted);
+    root.style.setProperty("--line", c.line);
+    root.style.setProperty("--accent", c.accent);
+    root.style.setProperty("--on-accent", c["on-accent"]);
+    root.style.setProperty("--green", c.green);
+    root.style.setProperty("--rose", c.rose);
+    root.style.setProperty("--mf-font", pack.tokens.font);
+    root.style.setProperty("--mf-radius", pack.tokens.radius);
+    root.setAttribute("data-theme", key || "community");
+    if (toggle) toggle.textContent = "Theme: " + pack.name;
+  }
+
+  function populateSelect() {
+    if (!select) return;
+    var packs = {};
+    try { packs = JSON.parse(localStorage.getItem(STORAGE_PACKS) || "{}") || {}; } catch (e) { packs = {}; }
+    select.innerHTML = "";
+    Object.keys(BUILTIN_THEMES).forEach(function(k){
+      var b = BUILTIN_THEMES[k];
+      var o = document.createElement("option");
+      o.value = "builtin:" + k;
+      o.textContent = b.name;
+      select.appendChild(o);
+    });
+    Object.keys(packs).forEach(function(name){
+      var p = packs[name];
+      if (!validPack(p)) return;
+      var o = document.createElement("option");
+      o.value = "pack:" + name;
+      o.textContent = "Community: " + name;
+      select.appendChild(o);
+    });
+    if (activePack) {
+      select.value = activePack.builtin ? "builtin:" + activePack.key : "pack:" + activePack.name;
+    } else {
+      select.value = "builtin:classic-light";
+    }
+  }
+
+  function applyPack(pack, key) {
+    if (!validPack(pack)) throw new Error("Invalid theme pack");
+    activePack = pack;
+    try { localStorage.setItem(STORAGE_PACK, JSON.stringify(pack)); } catch (e) {}
+    applyTokens(pack, key || (pack.builtin ? pack.key : "community"));
+    populateSelect();
+  }
+
+  function applyBuiltin(key) {
+    var b = BUILTIN_THEMES[key];
+    if (!b) return;
+    applyPack({ name: b.name, key: key, builtin: true, tokens: b.tokens }, key);
+  }
+
+  function manifestCandidates(url) {
+    var u = String(url || "").trim();
+    if (!u) return [];
+    if (/^https?:\/\//i.test(u) && /\.json($|\?)/.test(u)) return [u];
+    if (/^https?:\/\/github\.com\//i.test(u)) {
+      var m = u.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)(?:\/(?:blob|tree)\/([^/]+))?/i);
+      if (m) {
+        var owner = m[1], repo = m[2].replace(/\.git$/, ""), branch = m[3] || "main";
+        var out = [];
+        ["metaforge.json", "theme.json"].forEach(function(f){
+          out.push("https://raw.githubusercontent.com/" + owner + "/" + repo + "/" + branch + "/" + f);
+          if (branch === "main") out.push("https://raw.githubusercontent.com/" + owner + "/" + repo + "/master/" + f);
+        });
+        return out;
+      }
+    }
+    return [u.replace(/\/?$/, "/metaforge.json"), u.replace(/\/?$/, "/theme.json")];
+  }
+
+  function fetchManifest(url) {
+    var list = manifestCandidates(url), i = 0;
+    function next() {
+      if (i >= list.length) return Promise.reject(new Error("No manifest found at " + url));
+      return fetch(list[i], { cache: "no-store" }).then(function(r){
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      }).then(function(m){ return m; }).catch(function(e){
+        i++;
+        return next();
+      });
+    }
+    return next();
+  }
+
+  function loadPackFromUrl(url) {
+    setStatus("Loading pack…");
+    return fetchManifest(url).then(function(manifest){
+      var pack = normalizeManifest(manifest, url);
+      var packs = {};
+      try { packs = JSON.parse(localStorage.getItem(STORAGE_PACKS) || "{}") || {}; } catch (e) { packs = {}; }
+      packs[pack.name] = pack;
+      try { localStorage.setItem(STORAGE_PACKS, JSON.stringify(packs)); } catch (e) {}
+      applyPack(pack, "community");
+      setStatus("Loaded " + pack.name);
+    }).catch(function(err){
+      setStatus("Load failed: " + (err && err.message ? err.message : err));
+    });
+  }
+
+  if (select) {
+    select.addEventListener("change", function(){
+      var v = select.value;
+      if (v.indexOf("builtin:") === 0) applyBuiltin(v.slice(8));
+      else if (v.indexOf("pack:") === 0) {
+        var packs = {};
+        try { packs = JSON.parse(localStorage.getItem(STORAGE_PACKS) || "{}") || {}; } catch (e) { packs = {}; }
+        var p = packs[v.slice(5)];
+        if (p && validPack(p)) applyPack(p, "community");
+        else setStatus("Pack not found in local storage");
+      }
+    });
+  }
+  if (loadBtn && urlInput) {
+    loadBtn.addEventListener("click", function(){ loadPackFromUrl(urlInput.value); });
+    urlInput.addEventListener("keydown", function(e){
+      if (e.key === "Enter") { e.preventDefault(); loadPackFromUrl(urlInput.value); }
+    });
+  }
+  if (toggle) {
+    toggle.addEventListener("click", function(){
+      if (activePack) {
+        var next = document.documentElement.getAttribute("data-theme") === "dark" ? "classic-dark" : "classic-light";
+        activePack = null;
+        try { localStorage.removeItem(STORAGE_PACK); } catch (e) {}
+        applyBuiltin(next);
+      }
+    });
+  }
+
+  var saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORAGE_PACK) || "null"); } catch (e) { saved = null; }
+  if (validPack(saved)) applyPack(saved, saved.builtin ? saved.key : "community");
+  else {
+    var theme = "";
+    try { theme = localStorage.getItem("metaforge-theme") || "light"; } catch (e) {}
+    applyBuiltin(theme === "dark" ? "classic-dark" : "classic-light");
+  }
+  populateSelect();
+})();
 </script>
 </body>
 </html>
